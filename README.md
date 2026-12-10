@@ -188,8 +188,17 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 
 ### Sessions
 ```php
-    'sessions' => ['enabled' => true, 'max_active' => 5],
+    'sessions' => [
+        'enabled'        => true,
+        'max_active'     => 5,    // concurrent sessions per user
+        'track_activity' => true, // add the TrackSessionActivity middleware to the `web` group
+        'touch_interval' => 60,   // seconds between last_activity writes per session
+    ],
 ```
+
+- Only sessions active within your `session.lifetime` count toward `max_active`. A browser that was closed without logging out stops holding a slot once its session expires.
+- Each login is tracked under the session ID it had at login time, and that ID is kept in the session data. Logout and revocation therefore still find the right record after your login controller calls `$request->session()->regenerate()`, as Breeze, Fortify and Jetstream all do.
+- The `TrackSessionActivity` middleware refreshes `last_activity` and logs out sessions that have been revoked, for example through "deny this login". If you set `track_activity` to `false`, apply the `sentinel-log.sessions` middleware alias to your authenticated routes yourself, or revocation will not take effect.
 
 ### Brute Force Protection
 ```php
@@ -347,7 +356,7 @@ Attempts are automatically rate-limited, and IPs are blocked after exceeding the
 When a user logs in from a city/country they have never used before, SentinelLog automatically sends them a `NewLocationLogin` notification with two action links:
 
 - **Yes, this was me** — opens a confirmation page. The user clicks confirm which submits a `POST` request, marking the location as trusted and logging a `location_verified` event.
-- **No, deny this login** — opens a confirmation page showing the location and IP details. The user clicks confirm which submits a `POST` request to revoke the session, logging a `location_denied` event.
+- **No, deny this login** — opens a confirmation page showing the location and IP details. The user clicks confirm which submits a `POST` request to revoke the session, logging a `location_denied` event. The revoked session is logged out on its next request by the `TrackSessionActivity` middleware. This works with every session driver, including `file` and `cookie`, and requires `sessions.enabled`.
 
 > **Why confirmation pages for both links?** Email security scanners (Outlook Safe Links, Apple Mail, Gmail) automatically follow every link in an email on delivery. Without a confirmation step, scanners would silently trust or revoke the session before the user even reads the email.
 
@@ -376,6 +385,7 @@ SentinelLog accumulates records over time. Add these to your scheduler to keep t
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\BruteForceProtectionService;
 use Harryes\SentinelLog\Services\LocationVerificationService;
+use Harryes\SentinelLog\Services\SessionTrackingService;
 
 Schedule::call(fn () => AuthenticationLog::pruneOlderThan())
     ->daily()
@@ -388,6 +398,10 @@ Schedule::call(fn () => app(BruteForceProtectionService::class)->pruneExpired())
 Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())
     ->daily()
     ->name('sentinel-log:prune-location-verifications');
+
+Schedule::call(fn () => app(SessionTrackingService::class)->pruneStale())
+    ->daily()
+    ->name('sentinel-log:prune-stale-sessions');
 ```
 
 | Method | What it cleans | Recommended frequency |
@@ -395,6 +409,7 @@ Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())
 | `AuthenticationLog::pruneOlderThan()` | Auth log entries older than `prune.days` (default 30) | Daily |
 | `BruteForceProtectionService::pruneExpired()` | Expired IP block records from `sentinel_blocked_ips` | Daily |
 | `LocationVerificationService::pruneExpired()` | Expired unactioned location verification tokens | Daily |
+| `SessionTrackingService::pruneStale()` | Session records idle longer than `session.lifetime` | Daily |
 
 You can override the retention period: `AuthenticationLog::pruneOlderThan(90)` keeps 90 days of history.
 

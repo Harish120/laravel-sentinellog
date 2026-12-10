@@ -79,7 +79,7 @@ class LogSsoLogin
         }
 
         try {
-            $session = $this->sessionService->track($user);
+            $session = $this->sessionService->track($user, $event->guard);
         } catch (\Exception $e) {
             Auth::logout();
             abort(403, $e->getMessage());

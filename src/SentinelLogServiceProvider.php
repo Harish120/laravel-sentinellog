@@ -16,6 +16,7 @@ use Harryes\SentinelLog\Listeners\LogSuccessfulLogin;
 use Harryes\SentinelLog\Listeners\LogSuccessfulLogout;
 use Harryes\SentinelLog\Middleware\EnforceGeoFencing;
 use Harryes\SentinelLog\Middleware\EnforceTwoFactorAuthentication;
+use Harryes\SentinelLog\Middleware\TrackSessionActivity;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
@@ -48,6 +49,15 @@ class SentinelLogServiceProvider extends ServiceProvider
         // alias before enabling the feature in config.
         Route::aliasMiddleware('sentinel-log.2fa', EnforceTwoFactorAuthentication::class);
         Route::aliasMiddleware('sentinel-log.geofence', EnforceGeoFencing::class);
+        Route::aliasMiddleware('sentinel-log.sessions', TrackSessionActivity::class);
+
+        // Session revocation ("deny this login") and idle-session expiry only
+        // work if this runs on authenticated requests, so it is added to the web
+        // group by default. Set sessions.track_activity to false to apply the
+        // 'sentinel-log.sessions' alias to routes yourself.
+        if (config('sentinel-log.sessions.enabled', true) && config('sentinel-log.sessions.track_activity', true)) {
+            $this->app['router']->pushMiddlewareToGroup('web', TrackSessionActivity::class);
+        }
 
         // These are all optional notification channels. Registering the drivers
         // here has no effect on its own, a notification only reaches one if a
