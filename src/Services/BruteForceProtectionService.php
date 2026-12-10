@@ -9,7 +9,24 @@ use Harryes\SentinelLog\Models\BlockedIp;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Symfony\Component\HttpFoundation\IpUtils;
 
+/**
+ * Two layers of protection against password guessing:
+ *
+ *  1. Per account + IP throttle (`threshold` failures per `window` minutes).
+ *     Exceeding it returns 429 for that account from that IP only. Other users
+ *     behind the same NAT, office or mobile carrier are not affected, so an
+ *     attacker cannot lock everyone out by submitting junk credentials.
+ *
+ *  2. IP-wide block (`ip_threshold` failures across any accounts). Catches
+ *     password spraying. Creates a BlockedIp record for `block_duration` hours.
+ *
+ * IPv6 addresses are grouped by `ipv6_prefix` (default /64) because a single
+ * subscriber is usually handed an entire /64 and could otherwise rotate
+ * through billions of addresses. IPs in `allowlist` are never IP-blocked,
+ * but the per-account throttle still applies to them.
+ */
 class BruteForceProtectionService
 {
     protected Request $request;
@@ -23,21 +40,24 @@ class BruteForceProtectionService
     }
 
     /**
-     * Check if the IP is blocked.
+     * Check if the IP (or the IPv6 network it belongs to) is blocked.
      */
     public function isIpBlocked(string $ip): bool
     {
-        if (! config('sentinel-log.brute_force.enabled', true)) {
+        if (! config('sentinel-log.brute_force.enabled', true) || $this->isAllowlisted($ip)) {
             return false;
         }
 
-        $blocked = BlockedIp::where('ip_address', $ip)->first();
+        // The bare IP is checked as well so block records created before IPv6
+        // grouping was introduced keep working.
+        $blocked = BlockedIp::whereIn('ip_address', array_unique([$ip, $this->networkKey($ip)]))
+            ->get();
 
-        return $blocked && $blocked->isActive();
+        return $blocked->contains(fn (BlockedIp $record) => $record->isActive());
     }
 
     /**
-     * Get current attempt count for an IP.
+     * Get the current IP-wide failed attempt count for an IP.
      */
     public function getAttempts(string $ip): int
     {
@@ -45,44 +65,110 @@ class BruteForceProtectionService
             return 0;
         }
 
-        return Cache::get("sentinel_brute_force_{$ip}", 0);
+        return (int) Cache::get($this->ipCacheKey($ip), 0);
     }
 
     /**
-     * Check and enforce brute force protection for failed attempts.
+     * Get the current failed attempt count for an account from an IP.
      */
-    public function checkBruteForce(): void
+    public function getAccountAttempts(string $accountKey, string $ip): int
+    {
+        if (! config('sentinel-log.brute_force.enabled', true)) {
+            return 0;
+        }
+
+        return (int) Cache::get($this->accountCacheKey($accountKey, $ip), 0);
+    }
+
+    /**
+     * Record a failed attempt and enforce both protection layers.
+     *
+     * Pass the key from accountKey() so the attempt is also counted against the
+     * targeted account. Without it only the IP-wide counter is used.
+     */
+    public function checkBruteForce(?string $accountKey = null): void
     {
         if (! config('sentinel-log.brute_force.enabled', true)) {
             return;
         }
 
-        $ip = $this->request->ip();
+        $ip = (string) $this->request->ip();
+
         if ($this->isIpBlocked($ip)) {
             abort(403, 'Your IP has been blocked due to suspicious activity.');
         }
 
-        $threshold = config('sentinel-log.brute_force.threshold', 5);
-        $window = config('sentinel-log.brute_force.window', 15);
-        $cacheKey = "sentinel_brute_force_{$ip}";
-        $attempts = Cache::get($cacheKey, 0) + 1;
+        // Count both layers before deciding, so an already-throttled account
+        // still contributes to the IP-wide spray counter.
+        $accountAttempts = $accountKey !== null ? $this->hit($this->accountCacheKey($accountKey, $ip)) : 0;
+        $ipAttempts = $this->isAllowlisted($ip) ? 0 : $this->hit($this->ipCacheKey($ip));
 
-        Cache::put($cacheKey, $attempts, now()->addMinutes($window));
-
-        if ($attempts >= $threshold) {
+        if ($ipAttempts >= $this->ipThreshold()) {
             // updateOrCreate handles the case where an expired block record already
             // exists for this IP — create() would throw a unique constraint violation.
             BlockedIp::updateOrCreate(
-                ['ip_address' => $ip],
+                ['ip_address' => $this->networkKey($ip)],
                 [
                     'blocked_at' => now(),
-                    'expires_at' => now()->addHours(config('sentinel-log.brute_force.block_duration', 24)),
+                    'expires_at' => now()->addHours((int) config('sentinel-log.brute_force.block_duration', 24)),
                     'reason'     => 'Excessive failed login attempts',
                 ]
             );
-            Cache::forget($cacheKey);
+            Cache::forget($this->ipCacheKey($ip));
             abort(403, 'Too many login attempts. Your IP is now blocked.');
         }
+
+        if ($accountKey !== null && $accountAttempts >= $this->accountThreshold()) {
+            abort(429, 'Too many login attempts. Please try again later.');
+        }
+    }
+
+    /**
+     * Whether this account is currently throttled for the given IP.
+     * Checked on successful login too, otherwise a throttled attacker would
+     * still be let in the moment they guessed the right password.
+     */
+    public function isAccountLocked(Authenticatable $user, string $ip): bool
+    {
+        if (! config('sentinel-log.brute_force.enabled', true)) {
+            return false;
+        }
+
+        return $this->getAccountAttempts($this->accountKey($user), $ip) >= $this->accountThreshold();
+    }
+
+    /**
+     * Build the key that identifies the targeted account.
+     *
+     * When the user exists the key is based on their identity, so the Failed
+     * and Login events resolve to the same key. For unknown users it falls
+     * back to a hash of the submitted credentials with any password field removed.
+     *
+     * @param array<string, mixed> $credentials
+     */
+    public function accountKey(?Authenticatable $user, array $credentials = []): ?string
+    {
+        if ($user !== null) {
+            return 'user:' . get_class($user) . '|' . $user->getAuthIdentifier();
+        }
+
+        $identifiers = [];
+
+        foreach ($credentials as $key => $value) {
+            if (str_contains(strtolower((string) $key), 'password') || ! is_scalar($value)) {
+                continue;
+            }
+
+            $identifiers[(string) $key] = mb_strtolower(trim((string) $value));
+        }
+
+        if ($identifiers === []) {
+            return null;
+        }
+
+        ksort($identifiers);
+
+        return 'credentials:' . hash('sha256', (string) json_encode($identifiers));
     }
 
     /**
@@ -120,14 +206,26 @@ class BruteForceProtectionService
     }
 
     /**
-     * Reset the rolling failed-attempt counter for an IP after a successful login.
-     * The BlockedIp record is intentionally left intact — a block was imposed for
-     * suspicious activity and should expire on its own schedule, not be erased
-     * because the attacker eventually guessed the correct password.
+     * Reset the failed-attempt counter for one account from one IP after it
+     * logs in successfully.
+     *
+     * The IP-wide counter is intentionally left alone. Otherwise an attacker
+     * who owns a single valid account could log into it between spray attempts
+     * to keep resetting the counter.
+     */
+    public function clearAccountAttempts(Authenticatable $user, string $ip): void
+    {
+        Cache::forget($this->accountCacheKey((string) $this->accountKey($user), $ip));
+    }
+
+    /**
+     * Reset the IP-wide failed-attempt counter. Intended for manual or admin
+     * use. The package no longer calls this on login (see clearAccountAttempts).
+     * The BlockedIp record is left intact and expires on its own schedule.
      */
     public function clearAttempts(string $ip): void
     {
-        Cache::forget("sentinel_brute_force_{$ip}");
+        Cache::forget($this->ipCacheKey($ip));
     }
 
     /**
@@ -141,5 +239,80 @@ class BruteForceProtectionService
         return BlockedIp::whereNotNull('expires_at')
             ->where('expires_at', '<', now())
             ->delete();
+    }
+
+    /**
+     * Normalise an IP into the unit that is counted and blocked.
+     * IPv4 addresses are returned unchanged. IPv6 addresses are masked to the
+     * configured prefix, e.g. 2001:db8:1:2:aaaa::1 → 2001:db8:1:2::/64.
+     */
+    public function networkKey(string $ip): string
+    {
+        $binary = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? @inet_pton($ip) : false;
+
+        if ($binary === false || strlen($binary) !== 16) {
+            return $ip;
+        }
+
+        // IPv4-mapped addresses (::ffff:1.2.3.4) are really IPv4 and must not
+        // be grouped, or every mapped client would share one counter.
+        if (str_starts_with($binary, str_repeat("\0", 10) . "\xff\xff")) {
+            return (string) inet_ntop(substr($binary, 12));
+        }
+
+        $prefix = max(1, min(128, (int) config('sentinel-log.brute_force.ipv6_prefix', 64)));
+
+        if ($prefix === 128) {
+            return (string) inet_ntop($binary);
+        }
+
+        $fullBytes = intdiv($prefix, 8);
+        $masked = substr($binary, 0, $fullBytes);
+
+        if ($prefix % 8 !== 0) {
+            $masked .= chr(ord($binary[$fullBytes]) & (0xFF << (8 - $prefix % 8)) & 0xFF);
+        }
+
+        return inet_ntop(str_pad($masked, 16, "\0")) . '/' . $prefix;
+    }
+
+    protected function isAllowlisted(string $ip): bool
+    {
+        $allowlist = array_values(array_filter((array) config('sentinel-log.brute_force.allowlist', [])));
+
+        return $allowlist !== [] && IpUtils::checkIp($ip, $allowlist);
+    }
+
+    /**
+     * Atomically increment a counter, starting a fixed window on first use.
+     * Cache::add() only writes when the key is missing, and increment() is
+     * atomic on the cache stores that support locking (redis, memcached,
+     * database), so parallel requests cannot all read the same stale count.
+     */
+    protected function hit(string $key): int
+    {
+        Cache::add($key, 0, now()->addMinutes((int) config('sentinel-log.brute_force.window', 15)));
+
+        return (int) Cache::increment($key);
+    }
+
+    protected function accountThreshold(): int
+    {
+        return max(1, (int) config('sentinel-log.brute_force.threshold', 5));
+    }
+
+    protected function ipThreshold(): int
+    {
+        return max(1, (int) config('sentinel-log.brute_force.ip_threshold', 50));
+    }
+
+    protected function ipCacheKey(string $ip): string
+    {
+        return 'sentinel_brute_force_' . $this->networkKey($ip);
+    }
+
+    protected function accountCacheKey(string $accountKey, string $ip): string
+    {
+        return 'sentinel_brute_force_acct_' . hash('sha256', $accountKey . '|' . $this->networkKey($ip));
     }
 }

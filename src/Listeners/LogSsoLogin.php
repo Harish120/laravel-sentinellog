@@ -100,6 +100,6 @@ class LogSsoLogin
             'event_at'             => now(),
         ]);
 
-        $this->bruteForceService->clearAttempts(request()->ip());
+        $this->bruteForceService->clearAccountAttempts($event->user, request()->ip());
     }
 }

@@ -63,6 +63,14 @@ class LogSuccessfulLogin
             abort(403, 'Your IP has been blocked due to suspicious activity.');
         }
 
+        // A throttled account must stay throttled even when the attacker finally
+        // guesses the right password, otherwise the throttle is meaningless.
+        if ($this->bruteForceService->isAccountLocked($event->user, request()->ip())) {
+            Auth::logout();
+            $this->sessionService->terminate(session()->getId());
+            abort(429, 'Too many login attempts. Please try again later.');
+        }
+
         try {
             $session = $this->sessionService->track($event->user, $event->guard);
         } catch (Exception $e) {
@@ -121,7 +129,7 @@ class LogSuccessfulLogin
             'event_at'    => now(),
         ]);
 
-        $this->bruteForceService->clearAttempts(request()->ip());
+        $this->bruteForceService->clearAccountAttempts($event->user, request()->ip());
 
         $user = $event->user;
 

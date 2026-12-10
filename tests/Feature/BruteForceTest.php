@@ -13,6 +13,7 @@ beforeEach(function () {
     config([
         'sentinel-log.brute_force.enabled'        => true,
         'sentinel-log.brute_force.threshold'      => 3,
+        'sentinel-log.brute_force.ip_threshold'   => 10,
         'sentinel-log.brute_force.window'         => 15,
         'sentinel-log.brute_force.block_duration' => 24,
     ]);
@@ -26,7 +27,8 @@ it('records a failed login attempt', function () {
     expect(AuthenticationLog::where('event_name', 'failed')->count())->toBe(1);
 });
 
-it('blocks IP after threshold is reached', function () {
+it('blocks IP after the IP-wide threshold is reached', function () {
+    config(['sentinel-log.brute_force.ip_threshold' => 3]);
     $service = app(BruteForceProtectionService::class);
 
     foreach (range(1, 3) as $i) {
@@ -40,7 +42,7 @@ it('blocks IP after threshold is reached', function () {
     expect(BlockedIp::where('ip_address', '127.0.0.1')->whereNotNull('expires_at')->exists())->toBeTrue();
 });
 
-it('clears the attempt counter after successful login', function () {
+it('clearAttempts resets the IP-wide counter', function () {
     $service = app(BruteForceProtectionService::class);
     $user    = makeUser();
 
