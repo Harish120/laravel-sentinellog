@@ -56,6 +56,8 @@ class LogFailedLogin
         }
 
         $this->bruteForceService->checkGeoFence($event->user);
-        $this->bruteForceService->checkBruteForce();
+        $this->bruteForceService->checkBruteForce(
+            $this->bruteForceService->accountKey($event->user, $event->credentials)
+        );
     }
 }

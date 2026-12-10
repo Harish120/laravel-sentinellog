@@ -44,9 +44,23 @@ return [
     ],
     'brute_force' => [
         'enabled' => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),
+        // Failed attempts against ONE account from ONE IP (or IPv6 network)
+        // within `window` minutes before that account is throttled (HTTP 429)
+        // for that IP. Other users on the same IP are not affected.
         'threshold' => 5,
         'window' => 15,
+        // Failed attempts from one IP across ANY accounts within `window`
+        // minutes before the whole IP is blocked for `block_duration` hours.
+        // Catches password spraying. Kept well above `threshold` so a shared
+        // office or carrier IP is not locked out by a few typos.
+        'ip_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_IP_THRESHOLD', 50),
         'block_duration' => 24,
+        // IPv6 clients usually control a whole /64, so they are counted and
+        // blocked per network rather than per address.
+        'ipv6_prefix' => 64,
+        // IPs or CIDR ranges that are never IP-blocked (e.g. your office or VPN
+        // egress). The per-account throttle still applies to them.
+        'allowlist' => array_values(array_filter(explode(',', (string) env('SENTINEL_LOG_BRUTE_FORCE_ALLOWLIST', '')))),
     ],
     'geo_test_ip' => env('SENTINEL_LOG_GEO_TEST_IP', null),
 

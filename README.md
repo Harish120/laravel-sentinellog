@@ -193,8 +193,29 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 
 ### Brute Force Protection
 ```php
-    'brute_force' => ['enabled' => true, 'threshold' => 5, 'window' => 15, 'block_duration' => 24],
+    'brute_force' => [
+        'enabled'        => true,
+        'threshold'      => 5,   // failures per account + IP before that account is throttled (429)
+        'window'         => 15,  // minutes
+        'ip_threshold'   => 50,  // failures per IP across all accounts before the IP is blocked (403)
+        'block_duration' => 24,  // hours
+        'ipv6_prefix'    => 64,  // IPv6 clients are counted per network, not per address
+        'allowlist'      => [],  // IPs / CIDRs that are never IP-blocked, e.g. ['203.0.113.0/24']
+    ],
 ```
+
+There are two layers of protection:
+
+- **Per account + IP**: after `threshold` failures against one account from one IP, that account is throttled from that IP for the rest of the window, even if the correct password is then supplied. Other users on the same IP (an office, a university, a mobile carrier) are unaffected, so nobody can lock everyone out by typing junk credentials.
+- **Per IP**: after `ip_threshold` failures across any accounts, the IP is blocked for `block_duration` hours. This catches password spraying. A successful login does **not** reset this counter, so an attacker can't reset it by logging into an account of their own.
+
+Counters are atomic on cache stores that support it (Redis, Memcached, database). Use one of those in production rather than the `file` store.
+
+> **Behind a load balancer, CDN or reverse proxy?** Brute force protection, geo-fencing and the audit log all rely on `$request->ip()`. You **must** configure Laravel's [trusted proxies](https://laravel.com/docs/requests#configuring-trusted-proxies) correctly:
+> - **Not configured:** every visitor appears to come from the proxy's IP. All users then share one counter, and a handful of failed logins can block the whole site.
+> - **Trusting `*` while the app is also reachable directly:** anyone can forge `X-Forwarded-For`. They can then escape the limits or get someone else's IP blocked.
+>
+> Trust only your proxy's addresses, and firewall the origin so it can't be reached around the proxy.
 
 ### Geolocation Provider
 ```php
