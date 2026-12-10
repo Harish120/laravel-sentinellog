@@ -34,7 +34,9 @@ class LogSuccessfulLogout
             return;
         }
 
-        $sessionId = session()->getId();
+        // Use the ID this login was tracked under. The live session ID has usually
+        // been regenerated since then and would not match the stored record.
+        $sessionId = $this->sessionService->currentTrackingId() ?? session()->getId();
 
         AuthenticationLog::create([
             'authenticatable_id'   => $event->user->getKey(),
@@ -49,5 +51,11 @@ class LogSuccessfulLogout
         ]);
 
         $this->sessionService->terminate($sessionId);
+
+        session()->forget([
+            SessionTrackingService::TRACKING_KEY,
+            SessionTrackingService::GUARD_KEY,
+            SessionTrackingService::TOUCHED_KEY,
+        ]);
     }
 }

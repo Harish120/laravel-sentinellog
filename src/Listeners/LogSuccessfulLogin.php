@@ -59,12 +59,12 @@ class LogSuccessfulLogin
 
         if ($this->bruteForceService->isIpBlocked(request()->ip())) {
             Auth::logout();
-            $this->sessionService->terminate(session()->getId());
+            $this->sessionService->terminate($this->sessionService->currentTrackingId());
             abort(403, 'Your IP has been blocked due to suspicious activity.');
         }
 
         try {
-            $session = $this->sessionService->track($event->user);
+            $session = $this->sessionService->track($event->user, $event->guard);
         } catch (Exception $e) {
             // Auth::login() already completed — log the real reason before calling
             // Auth::logout() so the audit trail shows session_limit_exceeded, not

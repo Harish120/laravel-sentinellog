@@ -147,9 +147,12 @@ class LocationVerificationService
                 'event_at'             => now(),
             ]);
 
-            // Clean up the sentinel session record so it no longer counts
-            // against the user's max_active limit or appears in hijacking checks.
-            $this->sessionTrackingService->terminate($record->session_id);
+            // Remove the tracking record and flag the session as revoked. The
+            // TrackSessionActivity middleware then logs that session out on its
+            // next request, whatever the session driver. Deleting the session from
+            // storage below is only a best-effort extra: it can't work for the file
+            // or cookie drivers, or once the app has regenerated the session ID.
+            $this->sessionTrackingService->revoke($record->session_id);
 
             $this->invalidateSession($record->session_id);
 

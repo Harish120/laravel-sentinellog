@@ -40,7 +40,16 @@ return [
     ],
     'sessions' => [
         'enabled' => env('SENTINEL_LOG_SESSIONS_ENABLED', true),
+        // Concurrent sessions per user. Only sessions active within your
+        // session.lifetime count, so expired ones never hold a slot.
         'max_active' => 5,
+        // Adds the TrackSessionActivity middleware to the `web` group. It
+        // refreshes last_activity and enforces revocation ("deny this login").
+        // If you disable this, apply the 'sentinel-log.sessions' middleware alias
+        // to your authenticated routes yourself.
+        'track_activity' => env('SENTINEL_LOG_SESSIONS_TRACK_ACTIVITY', true),
+        // Minimum seconds between last_activity writes for one session.
+        'touch_interval' => 60,
     ],
     'brute_force' => [
         'enabled' => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),
