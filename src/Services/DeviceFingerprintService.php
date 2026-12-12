@@ -16,6 +16,13 @@ class DeviceFingerprintService
     private const COOKIE_LIFETIME = 60 * 24 * 365 * 2; // 2 years in minutes
     private const TOKEN_LENGTH = 64;
 
+    /**
+     * Request attribute holding a token minted during this request, so every
+     * caller in the same request (session tracking, the login listener) sees
+     * the same token instead of each queuing a different cookie.
+     */
+    private const MINTED_ATTRIBUTE = 'sentinel_log.minted_device_token';
+
     protected Request $request;
 
     public function __construct(Request $request)
@@ -34,17 +41,37 @@ class DeviceFingerprintService
      */
     public function generate(): array
     {
-        $headers   = $this->request->headers->all();
-        $userAgent = $headers['user-agent'][0] ?? '';
+        return ['token' => $this->getOrCreateToken()] + $this->describe($this->request);
+    }
+
+    /**
+     * Describe the device behind a request from its headers alone. Never mints
+     * or queues a device cookie, so it is safe for requests that are being
+     * rejected.
+     *
+     * @return array<string, mixed>
+     */
+    public function describe(Request $request): array
+    {
+        $userAgent = (string) $request->userAgent();
 
         return [
-            'token'           => $this->getOrCreateToken(),
             'browser'         => $userAgent ?: null,
-            'accept_language' => $headers['accept-language'][0] ?? null,
-            'accept_encoding' => $headers['accept-encoding'][0] ?? null,
+            'accept_language' => $request->header('accept-language'),
+            'accept_encoding' => $request->header('accept-encoding'),
             'platform'        => $this->guessPlatform($userAgent),
-            'hash'            => $this->createHash(),
+            'hash'            => $this->createHash($request),
         ];
+    }
+
+    /**
+     * The device token the browser actually sent with this request, or null.
+     */
+    public function tokenFrom(Request $request): ?string
+    {
+        $token = $request->cookie(self::COOKIE_NAME);
+
+        return is_string($token) && strlen($token) === self::TOKEN_LENGTH ? $token : null;
     }
 
     /**
@@ -75,21 +102,28 @@ class DeviceFingerprintService
      */
     private function getOrCreateToken(): string
     {
-        $existing = $this->request->cookie(self::COOKIE_NAME);
+        $existing = $this->tokenFrom($this->request)
+            ?? $this->request->attributes->get(self::MINTED_ATTRIBUTE);
 
-        if (is_string($existing) && strlen($existing) === self::TOKEN_LENGTH) {
+        if (is_string($existing)) {
             return $existing;
         }
 
         $token = Str::random(self::TOKEN_LENGTH);
+        $this->request->attributes->set(self::MINTED_ATTRIBUTE, $token);
+
+        // Scoped like the session cookie: sessions are bound to this token, so
+        // wherever the session cookie is sent, the device cookie must be too.
+        $path   = config('session.path', '/');
+        $domain = config('session.domain');
 
         Cookie::queue(
             Cookie::make(
                 name: self::COOKIE_NAME,
                 value: $token,
                 minutes: self::COOKIE_LIFETIME,
-                path: '/',
-                domain: null,
+                path: is_string($path) && $path !== '' ? $path : '/',
+                domain: is_string($domain) && $domain !== '' ? $domain : null,
                 secure: (bool) config('session.secure', false),
                 httpOnly: true,
                 raw: false,
@@ -120,12 +154,12 @@ class DeviceFingerprintService
      * IP address is intentionally excluded — it is network state, not device identity,
      * and changes constantly for mobile users and dynamic-IP connections.
      */
-    protected function createHash(): string
+    protected function createHash(Request $request): string
     {
         $data = array_filter([
-            $this->request->userAgent(),
-            $this->request->header('accept-language'),
-            $this->request->header('accept-encoding'),
+            $request->userAgent(),
+            $request->header('accept-language'),
+            $request->header('accept-encoding'),
         ]);
 
         return hash('sha256', implode('|', $data));

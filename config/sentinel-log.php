@@ -55,6 +55,14 @@ return [
         'track_activity' => env('SENTINEL_LOG_SESSIONS_TRACK_ACTIVITY', true),
         // Minimum seconds between last_activity writes for one session.
         'touch_interval' => 60,
+        // Hijacking detection on every request (needs track_activity). Each
+        // session is bound to the device cookie it logged in with; a stolen
+        // session cookie used from another browser does not carry it.
+        'device_binding' => env('SENTINEL_LOG_SESSIONS_DEVICE_BINDING', true),
+        // What to do on a mismatch: 'logout' revokes the session everywhere and
+        // alerts the user; 'notify' only alerts. Either way it is logged as
+        // `hijacking_detected`, once per session.
+        'binding_action' => env('SENTINEL_LOG_SESSIONS_BINDING_ACTION', 'logout'),
     ],
     'brute_force' => [
         'enabled' => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),

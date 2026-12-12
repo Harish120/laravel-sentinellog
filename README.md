@@ -213,12 +213,15 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
         'max_active'     => 5,    // concurrent sessions per user
         'track_activity' => true, // add the TrackSessionActivity middleware to the `web` group
         'touch_interval' => 60,   // seconds between last_activity writes per session
+        'device_binding' => true,     // detect stolen session cookies on every request
+        'binding_action' => 'logout', // or 'notify' to alert without logging out
     ],
 ```
 
 - Only sessions active within your `session.lifetime` count toward `max_active`. A browser that was closed without logging out stops holding a slot once its session expires.
 - Each login is tracked under the session ID it had at login time, and that ID is kept in the session data. Logout and revocation therefore still find the right record after your login controller calls `$request->session()->regenerate()`, as Breeze, Fortify and Jetstream all do.
 - The `TrackSessionActivity` middleware refreshes `last_activity` and logs out sessions that have been revoked, for example through "deny this login". If you set `track_activity` to `false`, apply the `sentinel-log.sessions` middleware alias to your authenticated routes yourself, or revocation will not take effect.
+- **Hijacking is detected after login, not only at it.** Each session is bound to the long-lived, HttpOnly device cookie it logged in with. If the session cookie turns up in a browser without that device cookie, or with a different one, the request is logged as `hijacking_detected` and the user is alerted (once per session). With `binding_action` set to `logout`, the default, the session is also revoked everywhere, including the real user's copy, so they sign in again with a fresh session. A brand-new browser is not challenged before its device cookie has arrived. The device cookie uses your `session.domain` and `session.path`, so it is sent wherever the session cookie is.
 
 ### Brute Force Protection
 ```php
