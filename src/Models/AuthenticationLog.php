@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Models;
 
+use Harryes\SentinelLog\Models\Concerns\HidesSessionSecrets;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -25,6 +26,8 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  */
 class AuthenticationLog extends Model
 {
+    use HidesSessionSecrets;
+
     protected $fillable = [
         'authenticatable_id',
         'authenticatable_type',
@@ -83,15 +86,5 @@ class AuthenticationLog extends Model
         $days = $days ?? (int) config('sentinel-log.prune.days', 30);
 
         return static::where('event_at', '<', now()->subDays($days))->delete();
-    }
-
-    /**
-     * Convert the model instance to an array.
-     *
-     * @return array<string, mixed>
-     */
-    public function toArray(): array
-    {
-        return parent::toArray();
     }
 }

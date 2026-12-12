@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Models;
 
+use Harryes\SentinelLog\Models\Concerns\HidesSessionSecrets;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -22,6 +23,8 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  */
 class SentinelSession extends Model
 {
+    use HidesSessionSecrets;
+
     protected $table = 'sentinel_sessions';
 
     protected $fillable = [

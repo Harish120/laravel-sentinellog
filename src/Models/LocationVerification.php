@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Models;
 
+use Harryes\SentinelLog\Models\Concerns\HidesSessionSecrets;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 
@@ -25,6 +26,13 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  */
 class LocationVerification extends Model
 {
+    use HidesSessionSecrets;
+
+    /**
+     * The trust/deny link token: whoever holds it can act on the login.
+     */
+    protected $hidden = ['token'];
+
     protected $fillable = [
         'authenticatable_type',
         'authenticatable_id',
