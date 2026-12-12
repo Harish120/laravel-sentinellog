@@ -59,14 +59,15 @@ it('posts the notification toArray payload to the configured webhook', function 
 
 it('prefers a per notifiable webhook url over the config default', function () {
     Http::fake();
+    fakeDns(['hooks.example.com' => ['203.0.113.10']]);
     config(['sentinel-log.channels.webhook.webhook_url' => 'https://example.test/default']);
 
     $notifiable = new WebhookTestNotifiable;
-    $notifiable->webhookUrl = 'https://example.test/per-user';
+    $notifiable->webhookUrl = 'https://hooks.example.com/per-user';
 
     (new CustomWebhookChannel)->send($notifiable, new WebhookTestNotification);
 
-    Http::assertSent(fn ($request) => $request->url() === 'https://example.test/per-user');
+    Http::assertSent(fn ($request) => $request->url() === 'https://hooks.example.com/per-user');
 });
 
 it('does nothing when no webhook url is configured', function () {

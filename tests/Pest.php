@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Harryes\SentinelLog\Support\WebhookUrlGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Fixtures\User;
 use Tests\TestCase;
@@ -21,4 +22,14 @@ function makeUser(array $attributes = []): User
         'email'    => 'test@example.com',
         'password' => bcrypt('password'),
     ], $attributes));
+}
+
+/**
+ * Fake DNS for WebhookUrlGuard. Unknown hosts resolve to nothing.
+ *
+ * @param array<string, list<string>> $records host => IPs
+ */
+function fakeDns(array $records): void
+{
+    WebhookUrlGuard::resolveUsing(fn (string $host): array => $records[$host] ?? []);
 }

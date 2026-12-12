@@ -120,18 +120,29 @@ return [
     // on when you add their name to a notification's channels array above and
     // fill in the settings below. No extra composer packages needed, all of them
     // just take a plain HTTP POST.
+    //
+    // Per-user destinations returned by routeNotificationForSlack() etc. may
+    // come from user input, so they must use https, resolve only to public
+    // IPs, and match `allowed_hosts` when it is set. That blocks SSRF to
+    // internal services or cloud metadata. Empty `allowed_hosts` means any
+    // public host. The `webhook_url` values below come from you and are trusted.
     'channels' => [
         'slack' => [
             'webhook_url' => env('SENTINEL_LOG_SLACK_WEBHOOK_URL'),
             'timeout' => env('SENTINEL_LOG_SLACK_TIMEOUT', 3),
+            'allowed_hosts' => ['hooks.slack.com'],
         ],
         'discord' => [
             'webhook_url' => env('SENTINEL_LOG_DISCORD_WEBHOOK_URL'),
             'timeout' => env('SENTINEL_LOG_DISCORD_TIMEOUT', 3),
+            'allowed_hosts' => ['discord.com', 'discordapp.com', '*.discord.com'],
         ],
         'teams' => [
             'webhook_url' => env('SENTINEL_LOG_TEAMS_WEBHOOK_URL'),
             'timeout' => env('SENTINEL_LOG_TEAMS_TIMEOUT', 3),
+            // Teams URLs vary (*.webhook.office.com, Power Automate on
+            // *.logic.azure.com, ...); restrict this if you know yours.
+            'allowed_hosts' => [],
         ],
         // Telegram needs a bot token and the chat id to post into instead of a
         // single webhook URL. Message @BotFather to create a bot and get a token,
@@ -148,6 +159,7 @@ return [
         'webhook' => [
             'webhook_url' => env('SENTINEL_LOG_WEBHOOK_URL'),
             'timeout' => env('SENTINEL_LOG_WEBHOOK_TIMEOUT', 3),
+            'allowed_hosts' => [],
         ],
     ],
 ];

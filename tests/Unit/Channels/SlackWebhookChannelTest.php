@@ -64,14 +64,15 @@ it('posts the slack message payload to the configured webhook', function () {
 
 it('prefers a per notifiable webhook url over the config default', function () {
     Http::fake();
+    fakeDns(['hooks.slack.com' => ['203.0.113.10']]);
     config(['sentinel-log.channels.slack.webhook_url' => 'https://hooks.slack.test/default']);
 
     $notifiable = new SlackTestNotifiable;
-    $notifiable->slackWebhook = 'https://hooks.slack.test/per-user';
+    $notifiable->slackWebhook = 'https://hooks.slack.com/services/per-user';
 
     (new SlackWebhookChannel)->send($notifiable, new SlackTestNotification);
 
-    Http::assertSent(fn ($request) => $request->url() === 'https://hooks.slack.test/per-user');
+    Http::assertSent(fn ($request) => $request->url() === 'https://hooks.slack.com/services/per-user');
 });
 
 it('does nothing when no webhook url is configured', function () {
