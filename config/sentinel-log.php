@@ -82,9 +82,23 @@ return [
     // Default uses ipwho.is — free, HTTPS, no API key required.
     // Custom providers must return JSON with: success (bool), country, city, latitude, longitude, ip.
     'geo_provider_url' => env('SENTINEL_LOG_GEO_PROVIDER_URL', 'https://ipwho.is'),
+    // Lookups run synchronously during login, so keep them short. A slow or
+    // unreachable provider must never tie up your PHP workers.
+    'geo_timeout' => env('SENTINEL_LOG_GEO_TIMEOUT', 2),                 // seconds, whole request
+    'geo_connect_timeout' => env('SENTINEL_LOG_GEO_CONNECT_TIMEOUT', 1), // seconds, TCP/TLS connect
+    // How long a failed lookup is remembered for an IP before it is retried.
+    'geo_failure_cache_seconds' => 300,
+    // After this many failed lookups within a minute, stop calling the provider
+    // for `geo_circuit_cooldown` seconds. Locations are "Unknown" meanwhile.
+    'geo_circuit_threshold' => 5,
+    'geo_circuit_cooldown' => 60,
     'geo_fencing' => [
         'enabled' => env('SENTINEL_LOG_GEO_FENCING_ENABLED', false),
         'allowed_countries' => array_values(array_filter(explode(',', env('SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES', 'United States,Canada')))),
+        // Whether to block logins whose country could not be determined (provider
+        // down, rate limited, or circuit breaker open). true = fail closed (safer,
+        // but an outage blocks everyone); false = fail open.
+        'block_unknown' => env('SENTINEL_LOG_GEO_FENCING_BLOCK_UNKNOWN', true),
     ],
     'sso' => [
         'enabled' => env('SENTINEL_LOG_SSO_ENABLED', false),

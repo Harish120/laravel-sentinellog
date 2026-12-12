@@ -190,6 +190,14 @@ class BruteForceProtectionService
         $location = $this->geoService->getLocation($this->request->ip());
         $country  = $location['country'] ?? null;
 
+        // "Unknown" means the lookup failed or was skipped (provider down, rate
+        // limited, circuit open). Blocking is the safe default, but it means an
+        // outage, or an attacker exhausting the provider's quota, blocks every
+        // login. block_unknown = false lets those logins through instead.
+        if ($country === 'Unknown' && ! config('sentinel-log.geo_fencing.block_unknown', true)) {
+            return;
+        }
+
         if ($country && ! in_array($country, $allowedCountries, true)) {
             AuthenticationLog::create([
                 'authenticatable_id'   => $user?->getKey(),

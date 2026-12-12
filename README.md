@@ -242,12 +242,36 @@ Counters are atomic on cache stores that support it (Redis, Memcached, database)
     // Defaults to ipwho.is — free, HTTPS, no API key required.
     // Override to use your own provider; must return JSON compatible with ipwho.is response format.
     'geo_provider_url' => 'https://ipwho.is',
+    'geo_timeout' => 2,                // seconds for the whole request
+    'geo_connect_timeout' => 1,        // seconds to connect
+    'geo_failure_cache_seconds' => 300, // remember a failed lookup per IP this long
+    'geo_circuit_threshold' => 5,      // failures within a minute that pause lookups...
+    'geo_circuit_cooldown' => 60,      // ...for this many seconds
 ```
+
+Lookups happen synchronously during login, so they're kept short and fail fast:
+- Private and reserved IPs are never sent to the provider; they're reported as `Local`.
+- A failed lookup is remembered for that IP, so it isn't retried on every request.
+- If the provider keeps failing (down, slow or rate limited), lookups pause for `geo_circuit_cooldown` seconds and a warning is logged.
+
+Whenever a location can't be determined, the country is `Unknown`.
+
+> For high-traffic apps, consider a provider with a paid quota, or a self-hosted one. The free ipwho.is tier has usage limits, and an attacker sending failed logins from many IPs consumes lookups.
 
 ### Geo-Fencing
 ```php
-    'geo_fencing' => ['enabled' => false, 'allowed_countries' => ['United States', 'Canada']],
+    'geo_fencing' => [
+        'enabled'           => false,
+        'allowed_countries' => ['United States', 'Canada'],
+        'block_unknown'     => true, // block logins whose country could not be determined
+    ],
 ```
+
+`block_unknown` decides what happens when the location lookup fails:
+- `true` (the default) fails closed. That's safer, but a provider outage, or an attacker exhausting its quota, blocks every login.
+- `false` fails open during outages.
+
+Private-network and localhost IPs (`Local`) are blocked unless you add `Local` to `allowed_countries`.
 
 ### SSO
 ```php
