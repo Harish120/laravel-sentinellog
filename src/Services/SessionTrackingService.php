@@ -6,13 +6,16 @@ namespace Harryes\SentinelLog\Services;
 
 use Carbon\CarbonInterface;
 use Exception;
+use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\SentinelSession;
+use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 
 class SessionTrackingService
 {
@@ -37,6 +40,21 @@ class SessionTrackingService
      * Session data key holding when last_activity was last written.
      */
     public const TOUCHED_KEY = 'sentinel_log.touched_at';
+
+    /**
+     * Session data key holding a hash of the device token this session logged
+     * in with. A stolen session cookie replayed from another browser arrives
+     * without that token (or with a different one), which is how hijacking
+     * is detected after login, not only at it.
+     */
+    public const BINDING_KEY = 'sentinel_log.device_binding';
+
+    /**
+     * Session data key set once the browser has been seen sending the bound
+     * token. Until then a missing token is tolerated: the cookie may simply
+     * not have reached the browser yet.
+     */
+    public const BINDING_CONFIRMED_KEY = 'sentinel_log.device_binding_confirmed';
 
     protected Request $request;
 
@@ -109,6 +127,14 @@ class SessionTrackingService
         $session->put(self::TRACKING_KEY, $sessionId);
         $session->put(self::GUARD_KEY, $guard);
         $session->put(self::TOUCHED_KEY, now()->getTimestamp());
+
+        $token = $fingerprint['token'] ?? null;
+        if (is_string($token) && $token !== '') {
+            $session->put(self::BINDING_KEY, $this->bindingHash($token));
+            // Already confirmed when the browser sent this token with the
+            // login request itself (a returning device).
+            $session->put(self::BINDING_CONFIRMED_KEY, $this->fingerprintService->tokenFrom($this->request) === $token);
+        }
 
         return $record;
     }
@@ -192,6 +218,90 @@ class SessionTrackingService
     public function pruneStale(): int
     {
         return SentinelSession::where('last_activity', '<', $this->staleBefore())->delete();
+    }
+
+    /**
+     * Whether this request carries the session of a different device than the
+     * one that logged in. Sessions tracked before binding existed (no stored
+     * binding) are never treated as broken.
+     */
+    public function deviceBindingBroken(Request $request): bool
+    {
+        $session  = $request->session();
+        $expected = $session->get(self::BINDING_KEY);
+
+        if (! is_string($expected) || $expected === '') {
+            return false;
+        }
+
+        $confirmed = (bool) $session->get(self::BINDING_CONFIRMED_KEY, false);
+        $token     = $this->fingerprintService->tokenFrom($request);
+
+        // No token at all: suspicious only once the real browser has proven it
+        // holds one. Before that the cookie may still be on its way.
+        if ($token === null) {
+            return $confirmed;
+        }
+
+        // A browser that sends a token always sent it with the login request
+        // too, so a different token always means a different browser.
+        if (! hash_equals($expected, $this->bindingHash($token))) {
+            return true;
+        }
+
+        if (! $confirmed) {
+            $session->put(self::BINDING_CONFIRMED_KEY, true);
+        }
+
+        return false;
+    }
+
+    /**
+     * Record and alert on a suspected hijacking of a tracked session, at most
+     * once per session so a replaying attacker cannot flood the user's inbox.
+     * The alert describes the suspicious request, not the original login.
+     */
+    public function reportHijacking(Authenticatable $user, string $trackingId, Request $request, string $reason): void
+    {
+        $ttl = now()->addMinutes(max(1, (int) config('session.lifetime', 120)) + 1);
+
+        if (! Cache::add('sentinel_session_hijack_reported_' . hash('sha256', $trackingId), true, $ttl)) {
+            return;
+        }
+
+        $deviceInfo = $this->fingerprintService->describe($request);
+        $location   = $this->geoService->getLocation((string) $request->ip());
+
+        AuthenticationLog::create([
+            'authenticatable_id'   => $user->getKey(),
+            'authenticatable_type' => get_class($user),
+            'session_id'           => $trackingId,
+            'event_name'           => 'hijacking_detected',
+            'ip_address'           => $request->ip(),
+            'user_agent'           => $request->userAgent(),
+            'device_info'          => $deviceInfo,
+            'location'             => $location,
+            'is_successful'        => false,
+            'event_at'             => now(),
+        ]);
+
+        if (config('sentinel-log.notifications.session_hijacking.enabled', true)) {
+            $suspicious = new SentinelSession([
+                'session_id'    => $trackingId,
+                'ip_address'    => $request->ip(),
+                'user_agent'    => $request->userAgent(),
+                'device_info'   => $deviceInfo,
+                'location'      => $location,
+                'last_activity' => now(),
+            ]);
+
+            Notification::send($user, new SessionHijackingDetected($suspicious, $reason));
+        }
+    }
+
+    protected function bindingHash(string $token): string
+    {
+        return hash('sha256', $token);
     }
 
     /**
