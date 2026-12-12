@@ -103,7 +103,9 @@ return [
     'sso' => [
         'enabled' => env('SENTINEL_LOG_SSO_ENABLED', false),
         'client_id' => env('SENTINEL_LOG_SSO_CLIENT_ID', 'default_client'),
-        'token_lifetime' => 24, // Hours
+        // Minutes an SSO token stays valid. Tokens are single-use and only
+        // need to survive one redirect, so keep this short.
+        'token_ttl_minutes' => env('SENTINEL_LOG_SSO_TOKEN_TTL_MINUTES', 5),
     ],
 
     'location_verification' => [

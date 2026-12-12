@@ -42,41 +42,25 @@ class LogSsoLogin
 
     public function handle(Login $event): void
     {
-        if (! config('sentinel-log.sso.enabled', false) || ! request()->has('sso_token')) {
+        // Only log logins that were actually authenticated by an SSO token in this
+        // request. This listener used to validate whatever `sso_token` the
+        // request carried. That consumed the token before checking whom it
+        // belonged to, burned other users' tokens, and logged nothing when the
+        // app had already used the token itself.
+        if (! config('sentinel-log.sso.enabled', false) || ! $this->ssoService->wasAuthenticatedViaSso($event->user)) {
             return;
         }
 
-        // Reject tokens submitted via GET query string — they appear in server logs,
-        // browser history and referrer headers. SSO tokens must travel via POST body.
-        if (request()->query('sso_token') !== null) {
-            return;
-        }
-
-        // Geo-fence runs before user is resolved. Auth::login() already completed so
-        // we must logout before re-throwing to prevent auth bypass on next request.
+        // Auth::login() already completed, so log out before re-throwing to
+        // prevent an auth bypass on the next request.
         try {
-            $this->bruteForceService->checkGeoFence();
+            $this->bruteForceService->checkGeoFence($event->user);
         } catch (HttpException $e) {
             Auth::logout();
             throw $e;
         }
 
-        $user = $this->ssoService->validateToken(request()->post('sso_token'), config('sentinel-log.sso.client_id', 'default_client'));
-
-        if (! $user) {
-            // Token is invalid or not an SSO login — silently skip.
-            // Do NOT abort or logout: the user may have logged in via normal credentials
-            // with an unrelated sso_token parameter present in the request.
-            return;
-        }
-
-        // Ensure the SSO token's user matches the user who just authenticated.
-        // A mismatched token means someone appended another user's SSO token to a
-        // normal login request — skip to prevent audit log pollution and wrong user tracking.
-        if ($user->getKey() !== $event->user->getKey() ||
-            get_class($user) !== get_class($event->user)) {
-            return;
-        }
+        $user = $event->user;
 
         try {
             $session = $this->sessionService->track($user, $event->guard);
@@ -88,7 +72,7 @@ class LogSsoLogin
         $sessionId = $session !== null ? $session->session_id : session()->getId();
 
         AuthenticationLog::create([
-            'authenticatable_id'   => $user->getKey(),
+            'authenticatable_id'   => $user->getAuthIdentifier(),
             'authenticatable_type' => get_class($user),
             'session_id'           => $sessionId,
             'event_name'           => 'sso_login',
