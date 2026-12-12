@@ -37,6 +37,11 @@ return [
         'middleware'   => 'sentinel-log.2fa',
         'setup_route'  => env('SENTINEL_LOG_2FA_SETUP_ROUTE', 'two-factor.setup'),
         'verify_route' => env('SENTINEL_LOG_2FA_VERIFY_ROUTE', 'two-factor.verify'), // route for TOTP code challenge
+        // Wrong codes allowed per user within `decay_minutes` before
+        // TwoFactorAuthenticationService::attempt() refuses all codes until the
+        // window passes. Stops brute-forcing the 1,000,000 possible codes.
+        'max_attempts'  => env('SENTINEL_LOG_2FA_MAX_ATTEMPTS', 5),
+        'decay_minutes' => env('SENTINEL_LOG_2FA_DECAY_MINUTES', 15),
     ],
     'sessions' => [
         'enabled' => env('SENTINEL_LOG_SESSIONS_ENABLED', true),

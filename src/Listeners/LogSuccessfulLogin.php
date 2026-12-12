@@ -134,7 +134,7 @@ class LogSuccessfulLogin
         $user = $event->user;
 
         if ($user instanceof TwoFactorAuthenticatable) {
-            if ($this->twoFactorService->isSetup($user) && ! session()->has('2fa_verified')) {
+            if ($this->twoFactorService->isSetup($user) && ! $this->twoFactorService->isVerified($user)) {
                 AuthenticationLog::create([
                     'authenticatable_id' => $event->user->getKey(),
                     'authenticatable_type' => get_class($event->user),

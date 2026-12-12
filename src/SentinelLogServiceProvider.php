@@ -14,6 +14,7 @@ use Harryes\SentinelLog\Listeners\LogFailedLogin;
 use Harryes\SentinelLog\Listeners\LogSsoLogin;
 use Harryes\SentinelLog\Listeners\LogSuccessfulLogin;
 use Harryes\SentinelLog\Listeners\LogSuccessfulLogout;
+use Harryes\SentinelLog\Listeners\ResetTwoFactorVerification;
 use Harryes\SentinelLog\Middleware\EnforceGeoFencing;
 use Harryes\SentinelLog\Middleware\EnforceTwoFactorAuthentication;
 use Harryes\SentinelLog\Middleware\TrackSessionActivity;
@@ -38,6 +39,10 @@ class SentinelLogServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
         $this->loadViewsFrom(__DIR__ . '/../resources/views', 'sentinel-log');
         $this->publishes([__DIR__ . '/../resources/views' => resource_path('views/sentinel-log')], 'sentinel-log-views');
+        // Registered first so no other listener sees a 2FA verification left
+        // over from an earlier login in the same session.
+        Event::listen(Login::class, ResetTwoFactorVerification::class);
+        Event::listen(Logout::class, ResetTwoFactorVerification::class);
         Event::listen(Login::class, LogSsoLogin::class);
         Event::listen(Login::class, LogSuccessfulLogin::class);
         Event::listen(Logout::class, LogSuccessfulLogout::class);

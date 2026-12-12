@@ -5,11 +5,27 @@ declare(strict_types=1);
 namespace Harryes\SentinelLog\Services;
 
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
+use Harryes\SentinelLog\Models\AuthenticationLog;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use ParagonIE\ConstantTime\Base32;
 
 class TwoFactorAuthenticationService
 {
+    /**
+     * Session key recording WHICH user completed the 2FA challenge in this session.
+     */
+    public const VERIFIED_KEY = 'sentinel_log.2fa_verified';
+
+    /**
+     * The bare boolean flag earlier versions told apps to set. It is not tied
+     * to a user, so on its own it let a 2FA pass from one account carry over to
+     * another. It is still honoured for backward compatibility, but only after
+     * being cleared on every login and bound to the current user.
+     */
+    public const LEGACY_VERIFIED_KEY = '2fa_verified';
+
     /**
      * Generate a new 2FA secret.
      */
@@ -44,6 +60,13 @@ class TwoFactorAuthenticationService
      */
     public function verifyCode(string $secret, string $code, int $window = 1): bool
     {
+        // Authenticator apps often display codes as "123 456".
+        $code = preg_replace('/\s+/', '', $code) ?? '';
+
+        if (preg_match('/^\d{6}$/', $code) !== 1) {
+            return false;
+        }
+
         $timestamp  = (int) floor(time() / 30);
         $secretHash = hash('sha256', $secret);
 
@@ -53,20 +76,115 @@ class TwoFactorAuthenticationService
 
             if (hash_equals($expected, $code)) {
                 // RFC 6238 §5.2: reject replayed codes within the same step window.
+                // Cache::add() only succeeds for the first caller, so two parallel
+                // submissions of the same code cannot both be accepted (a separate
+                // has() check followed by put() could be raced).
                 $replayKey = "sentinel_totp_used_{$secretHash}_{$step}";
 
-                if (Cache::has($replayKey)) {
-                    return false;
-                }
-
-                // Mark this step as consumed for the duration of the window
-                Cache::put($replayKey, true, now()->addSeconds(($window * 2 + 1) * 30));
-
-                return true;
+                return Cache::add($replayKey, true, now()->addSeconds(($window * 2 + 1) * 30));
             }
         }
 
         return false;
+    }
+
+    /**
+     * Verify a user's TOTP code with brute-force protection, and mark the
+     * session as 2FA-verified for that user on success.
+     *
+     * Use this in your 2FA challenge route instead of verifyCode(). After
+     * `two_factor.max_attempts` wrong codes in `two_factor.decay_minutes`, every
+     * code is refused, correct ones included, until the lockout expires.
+     * Without that, a 6-digit code can be brute-forced in hours.
+     */
+    public function attempt(TwoFactorAuthenticatable&Authenticatable $user, string $code): bool
+    {
+        $secret = $user->getTwoFactorSecret();
+
+        if ($secret === null || $secret === '') {
+            return false;
+        }
+
+        if ($this->isLockedOut($user)) {
+            $this->audit($user, '2fa_locked', false);
+
+            return false;
+        }
+
+        if ($this->verifyCode($secret, $code)) {
+            RateLimiter::clear($this->throttleKey($user));
+            $this->markVerified($user);
+            $this->audit($user, '2fa_verified', true);
+
+            return true;
+        }
+
+        RateLimiter::hit($this->throttleKey($user), $this->decayMinutes() * 60);
+        $this->audit($user, '2fa_failed', false);
+
+        return false;
+    }
+
+    /**
+     * Whether the user has used up their 2FA attempts for now.
+     */
+    public function isLockedOut(Authenticatable $user): bool
+    {
+        return RateLimiter::tooManyAttempts($this->throttleKey($user), $this->maxAttempts());
+    }
+
+    /**
+     * Seconds until a locked-out user may try again, for "try again in N
+     * seconds" messages.
+     */
+    public function secondsUntilUnlocked(Authenticatable $user): int
+    {
+        return RateLimiter::availableIn($this->throttleKey($user));
+    }
+
+    /**
+     * Record that THIS user passed the 2FA challenge in the current session.
+     *
+     * The session ID is regenerated because the session has just gained
+     * privileges, the same reason Laravel regenerates it on login (session fixation).
+     */
+    public function markVerified(Authenticatable $user): void
+    {
+        session()->regenerate();
+        $this->bindVerification($user);
+    }
+
+    /**
+     * Whether the current session's 2FA verification belongs to this user.
+     */
+    public function isVerified(Authenticatable $user): bool
+    {
+        $verifiedFor = session()->get(self::VERIFIED_KEY);
+
+        return is_string($verifiedFor) && hash_equals($this->identity($user), $verifiedFor);
+    }
+
+    /**
+     * Accept a legacy `2fa_verified` flag set by an app built against an older
+     * version, converting it into a verification bound to this user. Returns
+     * whether the session is verified for this user after the upgrade.
+     */
+    public function upgradeLegacyVerification(Authenticatable $user): bool
+    {
+        if (session()->get(self::LEGACY_VERIFIED_KEY) === true) {
+            $this->bindVerification($user);
+        }
+
+        return $this->isVerified($user);
+    }
+
+    /**
+     * Forget any 2FA verification in the current session. Runs on every login
+     * and logout, so a verification can never outlive the login it belongs to.
+     */
+    public function clearVerification(): void
+    {
+        session()->forget([self::VERIFIED_KEY, self::LEGACY_VERIFIED_KEY]);
     }
 
     /**
@@ -101,5 +219,49 @@ class TwoFactorAuthenticationService
     public function isRequired(TwoFactorAuthenticatable $user): bool
     {
         return config('sentinel-log.two_factor.required', false);
+    }
+
+    protected function bindVerification(Authenticatable $user): void
+    {
+        session()->put(self::VERIFIED_KEY, $this->identity($user));
+        session()->forget(self::LEGACY_VERIFIED_KEY);
+    }
+
+    protected function identity(Authenticatable $user): string
+    {
+        return get_class($user) . '|' . $user->getAuthIdentifier();
+    }
+
+    protected function throttleKey(Authenticatable $user): string
+    {
+        return 'sentinel_2fa_attempts_' . hash('sha256', $this->identity($user));
+    }
+
+    protected function maxAttempts(): int
+    {
+        return max(1, (int) config('sentinel-log.two_factor.max_attempts', 5));
+    }
+
+    protected function decayMinutes(): int
+    {
+        return max(1, (int) config('sentinel-log.two_factor.decay_minutes', 15));
+    }
+
+    protected function audit(Authenticatable $user, string $event, bool $successful): void
+    {
+        if (! config('sentinel-log.enabled', true)) {
+            return;
+        }
+
+        AuthenticationLog::create([
+            'authenticatable_id'   => $user->getAuthIdentifier(),
+            'authenticatable_type' => get_class($user),
+            'session_id'           => session()->getId(),
+            'event_name'           => $event,
+            'ip_address'           => request()->ip(),
+            'user_agent'           => request()->userAgent(),
+            'is_successful'        => $successful,
+            'event_at'             => now(),
+        ]);
     }
 }
