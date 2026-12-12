@@ -9,6 +9,7 @@ use Harryes\SentinelLog\Notifications\Messages\DiscordMessage;
 use Harryes\SentinelLog\Notifications\Messages\SlackMessage;
 use Harryes\SentinelLog\Notifications\Messages\TeamsMessage;
 use Harryes\SentinelLog\Notifications\Messages\TelegramMessage;
+use Harryes\SentinelLog\Support\NotificationFormatter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -33,57 +34,63 @@ class FailedLoginAttempt extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         $location = $this->log->location ?? [];
-        $city     = $location['city'] ?? 'Unknown';
-        $country  = $location['country'] ?? 'Unknown';
-        $browser  = $this->log->device_info['browser'] ?? 'Unknown';
+        $city     = NotificationFormatter::markdown($location['city'] ?? null);
+        $country  = NotificationFormatter::markdown($location['country'] ?? null);
+        $ip       = NotificationFormatter::markdown($this->log->ip_address);
+        $device   = NotificationFormatter::device($this->log->device_info);
 
         return (new MailMessage)
             ->subject('Multiple Failed Login Attempts')
             ->line("There have been **{$this->attemptCount}** failed login attempts on your account.")
-            ->line("**Last Attempt IP:** {$this->log->ip_address}")
+            ->line("**Last Attempt IP:** {$ip}")
             ->line("**Location:** {$city}, {$country}")
-            ->line("**Device:** {$browser}")
+            ->line("**Device:** {$device}")
             ->line("**Time:** {$this->log->event_at}")
             ->action('Secure Your Account', url('/'));
     }
 
     public function toSlack(object $notifiable): SlackMessage
     {
-        return (new SlackMessage)->text($this->chatAlertText());
+        return (new SlackMessage)->text($this->chatAlertText('slack'));
     }
 
     public function toTeams(object $notifiable): TeamsMessage
     {
-        return (new TeamsMessage)->text($this->chatAlertText());
+        return (new TeamsMessage)->text($this->chatAlertText('markdown'));
     }
 
     public function toTelegram(object $notifiable): TelegramMessage
     {
-        return (new TelegramMessage)->text($this->chatAlertText());
+        return (new TelegramMessage)->text($this->chatAlertText('plain'));
     }
 
     public function toDiscord(object $notifiable): DiscordMessage
     {
         $location = $this->log->location ?? [];
-        $city     = $location['city'] ?? 'Unknown';
-        $country  = $location['country'] ?? 'Unknown';
+        $city     = NotificationFormatter::markdown($location['city'] ?? null);
+        $country  = NotificationFormatter::markdown($location['country'] ?? null);
+        $ip       = NotificationFormatter::markdown($this->log->ip_address);
 
         return (new DiscordMessage)->content(
             "**{$this->attemptCount} failed login attempts on this account**\n" .
-            "Last IP: {$this->log->ip_address}\n" .
+            "Last IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
             "Time: {$this->log->event_at}"
         );
     }
 
-    protected function chatAlertText(): string
+    /**
+     * @param 'slack'|'markdown'|'plain' $format how request-derived values are escaped
+     */
+    protected function chatAlertText(string $format): string
     {
         $location = $this->log->location ?? [];
-        $city     = $location['city'] ?? 'Unknown';
-        $country  = $location['country'] ?? 'Unknown';
+        $city     = NotificationFormatter::{$format}($location['city'] ?? null);
+        $country  = NotificationFormatter::{$format}($location['country'] ?? null);
+        $ip       = NotificationFormatter::{$format}($this->log->ip_address);
 
         return "{$this->attemptCount} failed login attempts on this account.\n" .
-            "Last IP: {$this->log->ip_address}\n" .
+            "Last IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
             "Time: {$this->log->event_at}";
     }

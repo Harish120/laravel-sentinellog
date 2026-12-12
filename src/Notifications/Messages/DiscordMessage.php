@@ -22,6 +22,10 @@ class DiscordMessage
     {
         return [
             'content' => $this->content,
+            // Never let message content ping anyone. Alert text quotes
+            // request-derived data, and without this a value containing
+            // @everyone or @here would notify the whole server.
+            'allowed_mentions' => ['parse' => []],
         ];
     }
 }

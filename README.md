@@ -169,6 +169,13 @@ If a channel is turned on but not fully configured (no webhook URL, or no bot to
 
 You can also point different users at different destinations by adding `routeNotificationForSlack()`, `routeNotificationForDiscord()`, `routeNotificationForTeams()`, or `routeNotificationForTelegram()` to your notifiable model, the same way you would for `routeNotificationForMail()`. For Telegram this should return the chat id, for the others a webhook URL. That value takes priority over the config setting.
 
+> **Alert content is sanitised.** Alerts quote data that attackers control. Anyone can trigger a failed-login email to any address, with any User-Agent they like. So every alert, on every channel:
+> - describes the device with a fixed label such as "Chrome on Windows", never the raw User-Agent (the full User-Agent stays in the audit log);
+> - escapes link, formatting and mention syntax for each channel (Markdown for mail, Discord and Teams; `<!channel>`-style for Slack);
+> - neutralises URLs (`hxxps[://]example[.]com`) so mail and chat apps don't make them clickable.
+>
+> Discord messages are sent with `allowed_mentions` turned off, so they can never ping `@everyone`. If you write your own notifications from `AuthenticationLog` data, use `Harryes\SentinelLog\Support\NotificationFormatter` the same way.
+
 Want a channel that is not here yet? Open an issue or a PR, the channel classes in `src/Channels` are built so a new one is just a small subclass.
 
 ### Two-Factor Authentication (2FA)

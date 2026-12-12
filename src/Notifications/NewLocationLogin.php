@@ -9,6 +9,7 @@ use Harryes\SentinelLog\Notifications\Messages\DiscordMessage;
 use Harryes\SentinelLog\Notifications\Messages\SlackMessage;
 use Harryes\SentinelLog\Notifications\Messages\TeamsMessage;
 use Harryes\SentinelLog\Notifications\Messages\TelegramMessage;
+use Harryes\SentinelLog\Support\NotificationFormatter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -30,8 +31,9 @@ class NewLocationLogin extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         $location = $this->verification->location ?? [];
-        $city = $location['city'] ?? 'Unknown';
-        $country = $location['country'] ?? 'Unknown';
+        $city = NotificationFormatter::markdown($location['city'] ?? null);
+        $country = NotificationFormatter::markdown($location['country'] ?? null);
+        $ip = NotificationFormatter::markdown($this->verification->ip_address);
 
         $verifyUrl = route('sentinel-log.location.verify', $this->verification->token);
         $denyUrl = route('sentinel-log.location.deny', $this->verification->token);
@@ -46,7 +48,7 @@ class NewLocationLogin extends Notification
             ->greeting('Security Alert')
             ->line('We detected a login to your account from a new location.')
             ->line("**Location:** {$city}, {$country}")
-            ->line("**IP Address:** {$this->verification->ip_address}")
+            ->line("**IP Address:** {$ip}")
             ->line("**Time:** " . $this->verification->created_at->format('D, d M Y H:i:s T'))
             ->line("If this was you, [click here to confirm the login]({$verifyUrl}).")
             ->line('If you did **not** log in, click the button below to immediately revoke this session.')
@@ -57,24 +59,25 @@ class NewLocationLogin extends Notification
 
     public function toSlack(object $notifiable): SlackMessage
     {
-        return (new SlackMessage)->text($this->chatAlertText());
+        return (new SlackMessage)->text($this->chatAlertText('slack'));
     }
 
     public function toTeams(object $notifiable): TeamsMessage
     {
-        return (new TeamsMessage)->text($this->chatAlertText());
+        return (new TeamsMessage)->text($this->chatAlertText('markdown'));
     }
 
     public function toTelegram(object $notifiable): TelegramMessage
     {
-        return (new TelegramMessage)->text($this->chatAlertText());
+        return (new TelegramMessage)->text($this->chatAlertText('plain'));
     }
 
     public function toDiscord(object $notifiable): DiscordMessage
     {
         $location = $this->verification->location ?? [];
-        $city = $location['city'] ?? 'Unknown';
-        $country = $location['country'] ?? 'Unknown';
+        $city = NotificationFormatter::markdown($location['city'] ?? null);
+        $country = NotificationFormatter::markdown($location['country'] ?? null);
+        $ip = NotificationFormatter::markdown($this->verification->ip_address);
 
         $verifyUrl = route('sentinel-log.location.verify', $this->verification->token);
         $denyUrl = route('sentinel-log.location.deny', $this->verification->token);
@@ -82,25 +85,29 @@ class NewLocationLogin extends Notification
         return (new DiscordMessage)->content(
             "**New login location detected**\n" .
             "Location: {$city}, {$country}\n" .
-            "IP: {$this->verification->ip_address}\n" .
+            "IP: {$ip}\n" .
             "Time: " . $this->verification->created_at->format('D, d M Y H:i:s T') . "\n" .
             "This was me: {$verifyUrl}\n" .
             "Not me, revoke this session: {$denyUrl}"
         );
     }
 
-    protected function chatAlertText(): string
+    /**
+     * @param 'slack'|'markdown'|'plain' $format how request-derived values are escaped
+     */
+    protected function chatAlertText(string $format): string
     {
         $location = $this->verification->location ?? [];
-        $city = $location['city'] ?? 'Unknown';
-        $country = $location['country'] ?? 'Unknown';
+        $city = NotificationFormatter::{$format}($location['city'] ?? null);
+        $country = NotificationFormatter::{$format}($location['country'] ?? null);
+        $ip = NotificationFormatter::{$format}($this->verification->ip_address);
 
         $verifyUrl = route('sentinel-log.location.verify', $this->verification->token);
         $denyUrl = route('sentinel-log.location.deny', $this->verification->token);
 
         return "New login location detected.\n" .
             "Location: {$city}, {$country}\n" .
-            "IP: {$this->verification->ip_address}\n" .
+            "IP: {$ip}\n" .
             "Time: " . $this->verification->created_at->format('D, d M Y H:i:s T') . "\n" .
             "This was me: {$verifyUrl}\n" .
             "Not me, revoke this session: {$denyUrl}";
