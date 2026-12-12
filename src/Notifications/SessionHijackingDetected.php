@@ -10,6 +10,7 @@ use Harryes\SentinelLog\Notifications\Messages\SlackMessage;
 use Harryes\SentinelLog\Notifications\Messages\TeamsMessage;
 use Harryes\SentinelLog\Notifications\Messages\TelegramMessage;
 use Harryes\SentinelLog\Support\NotificationFormatter;
+use Harryes\SentinelLog\Support\SessionReference;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -107,11 +108,11 @@ class SessionHijackingDetected extends Notification
     public function toArray(object $notifiable): array
     {
         return [
-            'event'      => 'session_hijacking',
-            'session_id' => $this->session->session_id,
-            'ip_address' => $this->session->ip_address,
-            'location'   => $this->session->location,
-            'reason'     => $this->reason,
+            'event'       => 'session_hijacking',
+            'session_ref' => SessionReference::for($this->session->session_id),
+            'ip_address'  => $this->session->ip_address,
+            'location'    => $this->session->location,
+            'reason'      => $this->reason,
         ];
     }
 }

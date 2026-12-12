@@ -178,6 +178,8 @@ You can also point different users at different destinations by adding `routeNot
 >
 > **Webhook secrets stay out of logs.** A webhook URL is a credential (anyone with it can post to your channel), and the Telegram URL contains your bot token. Delivery errors are logged with the host only.
 
+> **Session IDs never leave the app.** A raw session ID plus your app key is enough to forge that user's session cookie. Alert payloads (custom webhooks and the `notifications` table) carry a `session_ref` instead: a stable, non-reversible reference. You can compute the same value for your own records with `Harryes\SentinelLog\Support\SessionReference::for($log->session_id)`. The package models (`AuthenticationLog`, `SentinelSession`, `LocationVerification`) also leave `session_id`, the device token and the trust/deny link token out of `toArray()` and `toJson()`, so a "recent logins" page cannot leak them to the browser. The attributes are still readable in PHP; call `makeVisible('session_id')` to serialize the ID on purpose.
+
 > **Alert content is sanitised.** Alerts quote data that attackers control. Anyone can trigger a failed-login email to any address, with any User-Agent they like. So every alert, on every channel:
 > - describes the device with a fixed label such as "Chrome on Windows", never the raw User-Agent (the full User-Agent stays in the audit log);
 > - escapes link, formatting and mention syntax for each channel (Markdown for mail, Discord and Teams; `<!channel>`-style for Slack);
