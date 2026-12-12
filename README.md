@@ -275,7 +275,7 @@ Private-network and localhost IPs (`Local`) are blocked unless you add `Local` t
 
 ### SSO
 ```php
-    'sso' => ['enabled' => false, 'client_id' => 'default_client', 'token_lifetime' => 24],
+    'sso' => ['enabled' => false, 'client_id' => 'default_client', 'token_ttl_minutes' => 5],
 ```
 
 ### New Location Verification
@@ -384,10 +384,29 @@ Generate an SSO token:
     $token = $ssoService->generateToken(auth()->user(), 'client_app_1');
 ```
 
-Handle SSO login in the client app:
+Log the user in on the receiving app. Send the token in the POST body, never the query string, so it doesn't end up in server logs, browser history or `Referer` headers:
 ```php
-    Route::get('/sso/login', fn() => 'Logged in via SSO')->middleware('auth');
+    use Harryes\SentinelLog\Services\SsoAuthenticationService;
+
+    Route::post('/sso/callback', function (SsoAuthenticationService $sso) {
+        $user = $sso->login((string) request()->input('sso_token'), 'client_app_1');
+
+        abort_if($user === null, 403, 'Invalid or expired sign-in link.');
+
+        request()->session()->regenerate();
+
+        return redirect()->intended('/dashboard');
+    });
 ```
+
+`login()` validates and consumes the token, then logs its user in. With `sso.enabled` on, the login is recorded as an `sso_login` event. If you only need the user, without logging them in, use `validateToken()`.
+
+SSO tokens are:
+- **single-use**, enforced by the database, so two concurrent requests can't both use the same token;
+- **short-lived**: `token_ttl_minutes`, default 5;
+- **stored only as a SHA-256 hash**, so a database leak doesn't expose working tokens.
+
+> **Upgrading:** tokens issued before this version were stored in plaintext and are no longer accepted, so issue a new one. A published config that still sets `token_lifetime` (hours) keeps working, but switch to `token_ttl_minutes`. The `LogSsoLogin` listener no longer reads `sso_token` from the request; call `login()` or `validateToken()` instead.
 
 ### Device Recognition
 
@@ -454,6 +473,7 @@ use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\BruteForceProtectionService;
 use Harryes\SentinelLog\Services\LocationVerificationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
+use Harryes\SentinelLog\Services\SsoAuthenticationService;
 
 Schedule::call(fn () => AuthenticationLog::pruneOlderThan())
     ->daily()
@@ -470,6 +490,10 @@ Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())
 Schedule::call(fn () => app(SessionTrackingService::class)->pruneStale())
     ->daily()
     ->name('sentinel-log:prune-stale-sessions');
+
+Schedule::call(fn () => app(SsoAuthenticationService::class)->pruneExpired())
+    ->daily()
+    ->name('sentinel-log:prune-sso-tokens');
 ```
 
 | Method | What it cleans | Recommended frequency |
@@ -478,6 +502,7 @@ Schedule::call(fn () => app(SessionTrackingService::class)->pruneStale())
 | `BruteForceProtectionService::pruneExpired()` | Expired IP block records from `sentinel_blocked_ips` | Daily |
 | `LocationVerificationService::pruneExpired()` | Expired unactioned location verification tokens | Daily |
 | `SessionTrackingService::pruneStale()` | Session records idle longer than `session.lifetime` | Daily |
+| `SsoAuthenticationService::pruneExpired()` | Expired SSO tokens from `sentinel_sso_tokens` | Daily |
 
 You can override the retention period: `AuthenticationLog::pruneOlderThan(90)` keeps 90 days of history.
 
