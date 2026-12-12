@@ -34,12 +34,13 @@ describe('DiscordMessage', function () {
         $message = (new DiscordMessage)->content('New device login detected.');
 
         expect($message->toArray())->toBe([
-            'content' => 'New device login detected.',
+            'content'          => 'New device login detected.',
+            'allowed_mentions' => ['parse' => []],
         ]);
     });
 
     it('defaults to an empty string when no content is set', function () {
-        expect((new DiscordMessage)->toArray())->toBe(['content' => '']);
+        expect((new DiscordMessage)->toArray())->toBe(['content' => '', 'allowed_mentions' => ['parse' => []]]);
     });
 
     it('returns itself so calls can be chained', function () {
