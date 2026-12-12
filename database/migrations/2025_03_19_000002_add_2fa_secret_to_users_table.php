@@ -12,7 +12,7 @@ return new class extends Migration
     {
         Schema::table('users', function (Blueprint $table) {
             if (! Schema::hasColumn('users', 'two_factor_secret')) {
-                $table->string('two_factor_secret')->nullable()->after('password');
+                $table->text('two_factor_secret')->nullable()->after('password');
             }
 
             if (! Schema::hasColumn('users', 'two_factor_enabled_at')) {

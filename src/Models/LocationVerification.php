@@ -29,9 +29,17 @@ class LocationVerification extends Model
     use HidesSessionSecrets;
 
     /**
-     * The trust/deny link token: whoever holds it can act on the login.
+     * The trust/deny link token's hash. Hidden as well: there is no reason
+     * for it to leave the application.
      */
     protected $hidden = ['token'];
+
+    /**
+     * The link token itself, only on the instance that was just created.
+     * Never persisted: the database holds its SHA-256 hash, so a leaked
+     * table or backup cannot be used to trust or deny anyone's login.
+     */
+    protected ?string $plainToken = null;
 
     protected $fillable = [
         'authenticatable_type',
@@ -59,6 +67,26 @@ class LocationVerification extends Model
     public function authenticatable(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    public static function hashToken(string $token): string
+    {
+        return hash('sha256', $token);
+    }
+
+    /**
+     * @return $this
+     */
+    public function withPlainToken(string $token): static
+    {
+        $this->plainToken = $token;
+
+        return $this;
+    }
+
+    public function plainToken(): ?string
+    {
+        return $this->plainToken;
     }
 
     public function isExpired(): bool

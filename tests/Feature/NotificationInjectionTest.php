@@ -57,14 +57,15 @@ it('escapes markdown links injected through location data in every email', funct
     $user     = makeUser();
     $location = ['city' => PHISHING_LINK, 'country' => 'France'];
 
+    $token = Str::random(64);
     $verification = LocationVerification::create([
         'authenticatable_type' => get_class($user),
         'authenticatable_id'   => $user->id,
-        'token'                => Str::random(64),
+        'token'                => LocationVerification::hashToken($token),
         'ip_address'           => '1.2.3.4',
         'location'             => $location,
         'expires_at'           => now()->addMinutes(30),
-    ]);
+    ])->withPlainToken($token);
     $session = SentinelSession::create([
         'authenticatable_id'   => $user->id,
         'authenticatable_type' => get_class($user),

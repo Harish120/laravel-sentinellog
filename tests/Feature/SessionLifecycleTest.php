@@ -3,14 +3,12 @@
 declare(strict_types=1);
 
 use Harryes\SentinelLog\Middleware\TrackSessionActivity;
-use Harryes\SentinelLog\Models\LocationVerification;
 use Harryes\SentinelLog\Models\SentinelSession;
 use Harryes\SentinelLog\Services\LocationVerificationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
 
 beforeEach(function () {
     config([
@@ -123,16 +121,16 @@ it('makes "deny this login" log the attacker out even with the file session driv
     $user = makeUser();
     loginLikeBreeze($user);
 
-    $verification = LocationVerification::create([
-        'authenticatable_type' => get_class($user),
-        'authenticatable_id'   => $user->id,
-        'token'                => Str::random(64),
-        'session_id'           => app(SessionTrackingService::class)->currentTrackingId(),
-        'ip_address'           => '1.2.3.4',
-        'expires_at'           => now()->addMinutes(30),
-    ]);
+    $verification = app(LocationVerificationService::class)->create(
+        user: $user,
+        ip: '1.2.3.4',
+        location: [],
+        deviceInfo: [],
+        userAgent: 'Pest',
+        sessionId: app(SessionTrackingService::class)->currentTrackingId(),
+    );
 
-    app(LocationVerificationService::class)->deny($verification->token);
+    app(LocationVerificationService::class)->deny((string) $verification->plainToken());
 
     expect(SentinelSession::count())->toBe(0)
         ->and(fn () => runActivityMiddleware())->toThrow(AuthenticationException::class)

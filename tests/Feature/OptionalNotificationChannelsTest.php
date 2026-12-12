@@ -33,14 +33,15 @@ function makeAuthLog(mixed $user, array $attributes = []): AuthenticationLog
 
 function makeLocationVerification(mixed $user): LocationVerification
 {
+    $token = Str::random(64);
     return LocationVerification::create([
         'authenticatable_type' => get_class($user),
         'authenticatable_id'   => $user->id,
-        'token'                => Str::random(64),
+        'token'                => LocationVerification::hashToken($token),
         'ip_address'           => '1.2.3.4',
         'location'             => ['city' => 'Paris', 'country' => 'France'],
         'expires_at'           => now()->addMinutes(30),
-    ]);
+    ])->withPlainToken($token);
 }
 
 function makeSentinelSession(mixed $user): SentinelSession
@@ -153,19 +154,19 @@ it('sends the new location login alert to every optional channel when they are a
 
     Http::assertSent(fn ($request) => $request->url() === 'https://hooks.slack.test/services/xyz'
         && str_contains($request['text'], 'New login location detected')
-        && str_contains($request['text'], (string) $verification->token));
+        && str_contains($request['text'], (string) $verification->plainToken()));
 
     Http::assertSent(fn ($request) => $request->url() === 'https://discord.test/api/webhooks/xyz'
         && str_contains($request['content'], 'New login location detected')
-        && str_contains($request['content'], (string) $verification->token));
+        && str_contains($request['content'], (string) $verification->plainToken()));
 
     Http::assertSent(fn ($request) => $request->url() === 'https://outlook.office.test/webhook/xyz'
         && str_contains($request['text'], 'New login location detected')
-        && str_contains($request['text'], (string) $verification->token));
+        && str_contains($request['text'], (string) $verification->plainToken()));
 
     Http::assertSent(fn ($request) => $request->url() === 'https://api.telegram.org/bot123456:ABC-DEF/sendMessage'
         && str_contains($request['text'], 'New login location detected')
-        && str_contains($request['text'], (string) $verification->token));
+        && str_contains($request['text'], (string) $verification->plainToken()));
 
     Http::assertSent(fn ($request) => $request->url() === 'https://example.test/hooks/sentinel-log'
         && $request['event'] === 'new_location_login'
