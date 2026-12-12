@@ -203,7 +203,8 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 ```
 
 - `enabled` — registers the `sentinel-log.2fa` middleware alias so you can apply it to routes
-- `required` — when `true`, the middleware redirects **any** user who has not set up 2FA to the setup route; when `false` (default), only users who have already set up 2FA are prompted to verify
+- `required` — when `true`, the middleware redirects **any** user who has not set up 2FA to the setup route; when `false` (default), only users who have already set up 2FA are prompted to verify. With `required` on, a signed-in user whose model does not implement `TwoFactorAuthenticatable` is refused with a 403 (and the misconfiguration is reported), rather than let through. If only some of your user types use 2FA, apply the middleware only to their routes or guard.
+- The middleware can wrap your whole app, including the setup and verify pages: it never redirects a request to the page it is already on, or to that page's sub-routes (for example a `two-factor.verify.store` POST that submits the code).
 - `max_attempts` / `decay_minutes` — brute-force protection for the 2FA challenge. After `max_attempts` wrong codes, `attempt()` refuses every code, correct ones included, until the window passes.
 
 > **Important:** The package does not register a `two-factor.setup` route — you must define it in your own application. If your route has a different name, set `setup_route` to match or use the `SENTINEL_LOG_2FA_SETUP_ROUTE` env variable.
