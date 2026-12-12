@@ -34,8 +34,9 @@ class EnforceTwoFactorAuthentication
             return $next($request);
         }
 
-        // User has 2FA configured — they must complete the TOTP challenge this session
-        if ($this->twoFactorService->isSetup($user) && ! $request->session()->has('2fa_verified')) {
+        // User has 2FA configured: they must complete the TOTP challenge in this
+        // session, and the verification must belong to THIS user.
+        if ($this->twoFactorService->isSetup($user) && ! $this->twoFactorService->upgradeLegacyVerification($user)) {
             $verifyRoute = config('sentinel-log.two_factor.verify_route', 'two-factor.verify');
 
             abort_unless(

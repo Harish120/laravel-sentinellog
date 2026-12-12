@@ -178,11 +178,15 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
         'required'    => false, // when true, all TwoFactorAuthenticatable users must complete 2FA setup
         'middleware'  => 'sentinel-log.2fa',
         'setup_route' => 'two-factor.setup',
+        'verify_route'  => 'two-factor.verify',
+        'max_attempts'  => 5,  // wrong codes per user before attempt() locks out
+        'decay_minutes' => 15, // length of that lockout window
     ],
 ```
 
 - `enabled` — registers the `sentinel-log.2fa` middleware alias so you can apply it to routes
 - `required` — when `true`, the middleware redirects **any** user who has not set up 2FA to the setup route; when `false` (default), only users who have already set up 2FA are prompted to verify
+- `max_attempts` / `decay_minutes` — brute-force protection for the 2FA challenge. After `max_attempts` wrong codes, `attempt()` refuses every code, correct ones included, until the window passes.
 
 > **Important:** The package does not register a `two-factor.setup` route — you must define it in your own application. If your route has a different name, set `setup_route` to match or use the `SENTINEL_LOG_2FA_SETUP_ROUTE` env variable.
 
@@ -298,13 +302,25 @@ Protect routes with 2FA middleware:
 Verify 2FA code:
 ```php
     Route::post('/2fa/verify', function (TwoFactorAuthenticationService $service) {
-        if ($service->verifyCode(auth()->user()->two_factor_secret, request('code'))) {
-            session(['2fa_verified' => true]);
-            return redirect('/dashboard');
+        $user = auth()->user();
+
+        if ($service->isLockedOut($user)) {
+            return back()->withErrors(['code' => 'Too many attempts. Try again in ' . $service->secondsUntilUnlocked($user) . ' seconds.']);
         }
+
+        if ($service->attempt($user, (string) request('code'))) {
+            return redirect()->intended('/dashboard');
+        }
+
         return back()->withErrors(['code' => 'Invalid 2FA code']);
-    });
+    })->name('two-factor.verify')->middleware('auth');
 ```
+
+`attempt()` checks the code, limits wrong guesses per user and blocks replayed codes. On success it marks the session as verified **for that user** and regenerates the session ID. Every 2FA attempt is also written to the audit log (`2fa_verified`, `2fa_failed`, `2fa_locked`).
+
+> **Upgrading from an earlier version?** Replace `verifyCode()` + `session(['2fa_verified' => true])` with `attempt()`. The old flag still works, but it is now cleared on every login and logout and bound to the user the first time the middleware sees it. That closes a bypass where a 2FA pass on one account carried over to another account logged in later in the same session. Calling `verifyCode()` directly is not rate limited, so switch to `attempt()` to get brute-force protection.
+>
+> If your flow checks the 2FA code **before** calling `Auth::login()` (as Fortify does), call `attempt()` or `markVerified($user)` before logging the user in. A verification bound to the user who then logs in is kept. The old `2fa_verified` flag set before login is not kept, because it can't be told apart from one left over by another account.
 
 ### Failed Login Attempt Notifications
 
