@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Harryes\SentinelLog\SentinelLogServiceProvider;
+use Harryes\SentinelLog\Support\WebhookUrlGuard;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase as BaseTestCase;
@@ -39,6 +40,14 @@ abstract class TestCase extends BaseTestCase
         });
 
         $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
+    }
+
+    protected function tearDown(): void
+    {
+        // WebhookUrlGuard's resolver is static; never let a fake leak into the next test.
+        WebhookUrlGuard::resolveUsing(null);
+
+        parent::tearDown();
     }
 
 }

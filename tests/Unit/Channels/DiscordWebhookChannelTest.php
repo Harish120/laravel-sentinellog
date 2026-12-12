@@ -64,14 +64,15 @@ it('posts the discord message payload to the configured webhook', function () {
 
 it('prefers a per notifiable webhook url over the config default', function () {
     Http::fake();
+    fakeDns(['discord.com' => ['203.0.113.10']]);
     config(['sentinel-log.channels.discord.webhook_url' => 'https://discord.test/default']);
 
     $notifiable = new DiscordTestNotifiable;
-    $notifiable->discordWebhook = 'https://discord.test/per-user';
+    $notifiable->discordWebhook = 'https://discord.com/api/webhooks/per-user';
 
     (new DiscordWebhookChannel)->send($notifiable, new DiscordTestNotification);
 
-    Http::assertSent(fn ($request) => $request->url() === 'https://discord.test/per-user');
+    Http::assertSent(fn ($request) => $request->url() === 'https://discord.com/api/webhooks/per-user');
 });
 
 it('does nothing when no webhook url is configured', function () {

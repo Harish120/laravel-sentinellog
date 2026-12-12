@@ -169,6 +169,15 @@ If a channel is turned on but not fully configured (no webhook URL, or no bot to
 
 You can also point different users at different destinations by adding `routeNotificationForSlack()`, `routeNotificationForDiscord()`, `routeNotificationForTeams()`, or `routeNotificationForTelegram()` to your notifiable model, the same way you would for `routeNotificationForMail()`. For Telegram this should return the chat id, for the others a webhook URL. That value takes priority over the config setting.
 
+> **Per-user destinations are validated.** URLs returned by `routeNotificationForSlack()`, `routeNotificationForDiscord()`, `routeNotificationForTeams()` or `routeNotificationForWebhook()` often come from user input. Before anything is sent there, the URL must:
+> - use `https`, with no embedded credentials;
+> - resolve **only** to public IP addresses, so private networks, `localhost` and the cloud metadata address `169.254.169.254` are refused;
+> - match the channel's `allowed_hosts` when that is set. Defaults: `hooks.slack.com` for Slack, `discord.com` for Discord; any public host for Teams and the custom webhook.
+>
+> The connection is pinned to the checked IP, and redirects are never followed, so the URL can't be swapped or bounced afterwards. Refused URLs are logged by host only. URLs you put in config (`webhook_url`) are trusted as-is.
+>
+> **Webhook secrets stay out of logs.** A webhook URL is a credential (anyone with it can post to your channel), and the Telegram URL contains your bot token. Delivery errors are logged with the host only.
+
 > **Alert content is sanitised.** Alerts quote data that attackers control. Anyone can trigger a failed-login email to any address, with any User-Agent they like. So every alert, on every channel:
 > - describes the device with a fixed label such as "Chrome on Windows", never the raw User-Agent (the full User-Agent stays in the audit log);
 > - escapes link, formatting and mention syntax for each channel (Markdown for mail, Discord and Teams; `<!channel>`-style for Slack);

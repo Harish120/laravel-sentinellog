@@ -64,14 +64,15 @@ it('posts the teams message payload to the configured webhook', function () {
 
 it('prefers a per notifiable webhook url over the config default', function () {
     Http::fake();
+    fakeDns(['example.webhook.office.com' => ['203.0.113.10']]);
     config(['sentinel-log.channels.teams.webhook_url' => 'https://outlook.office.test/default']);
 
     $notifiable = new TeamsTestNotifiable;
-    $notifiable->teamsWebhook = 'https://outlook.office.test/per-user';
+    $notifiable->teamsWebhook = 'https://example.webhook.office.com/per-user';
 
     (new TeamsWebhookChannel)->send($notifiable, new TeamsTestNotification);
 
-    Http::assertSent(fn ($request) => $request->url() === 'https://outlook.office.test/per-user');
+    Http::assertSent(fn ($request) => $request->url() === 'https://example.webhook.office.com/per-user');
 });
 
 it('does nothing when no webhook url is configured', function () {
