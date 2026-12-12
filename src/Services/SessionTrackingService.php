@@ -128,8 +128,9 @@ class SessionTrackingService
         $session->put(self::GUARD_KEY, $guard);
         $session->put(self::TOUCHED_KEY, now()->getTimestamp());
 
-        $token = $fingerprint['token'] ?? null;
-        if (is_string($token) && $token !== '') {
+        // The raw token: $fingerprint only carries its hash, for storage.
+        $token = $this->fingerprintService->token();
+        if ($token !== '') {
             $session->put(self::BINDING_KEY, $this->bindingHash($token));
             // Already confirmed when the browser sent this token with the
             // login request itself (a returning device).
@@ -301,7 +302,7 @@ class SessionTrackingService
 
     protected function bindingHash(string $token): string
     {
-        return hash('sha256', $token);
+        return DeviceFingerprintService::hashToken($token);
     }
 
     /**

@@ -35,6 +35,21 @@ class LogFailedLogin
             return;
         }
 
+        $accountKey = $this->bruteForceService->accountKey($event->user, $event->credentials);
+
+        // Already blocked or throttled: the attempt is refused below without
+        // writing another row or sending another alert. This caps how many rows
+        // (each holding attacker-chosen headers) a flood of attempts can create.
+        if (! $this->bruteForceService->isThrottled($accountKey, (string) request()->ip())) {
+            $this->record($event);
+        }
+
+        $this->bruteForceService->checkGeoFence($event->user);
+        $this->bruteForceService->checkBruteForce($accountKey);
+    }
+
+    private function record(Failed $event): void
+    {
         // Record the attempt BEFORE running checks — checkGeoFence() and
         // checkBruteForce() can abort(), so any create() after them is never reached.
         $log = AuthenticationLog::create([
@@ -44,7 +59,7 @@ class LogFailedLogin
             'ip_address'           => request()->ip(),
             'user_agent'           => request()->userAgent(),
             'device_info'          => $this->fingerprintService->generate(),
-            'location'             => $this->geoService->getLocation(request()->ip()),
+            'location'             => $this->geoService->getLocation((string) request()->ip()),
             'is_successful'        => false,
             'event_at'             => now(),
         ]);
@@ -54,10 +69,5 @@ class LogFailedLogin
         if ($event->user instanceof NotifiableWithFailedAttempt) {
             $event->user->notifyFailedAttempt($log);
         }
-
-        $this->bruteForceService->checkGeoFence($event->user);
-        $this->bruteForceService->checkBruteForce(
-            $this->bruteForceService->accountKey($event->user, $event->credentials)
-        );
     }
 }

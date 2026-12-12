@@ -480,46 +480,36 @@ To prune expired, unactioned verification records:
 
 ## Scheduled Maintenance
 
-SentinelLog accumulates records over time. Add these to your scheduler to keep tables clean:
+SentinelLog accumulates records over time, and authentication logs hold personal data (IP addresses, locations, User-Agents). Schedule the prune command once:
 
 ```php
-// routes/console.php (Laravel 11+) or App\Console\Kernel (Laravel 10)
-use Harryes\SentinelLog\Models\AuthenticationLog;
-use Harryes\SentinelLog\Services\BruteForceProtectionService;
-use Harryes\SentinelLog\Services\LocationVerificationService;
-use Harryes\SentinelLog\Services\SessionTrackingService;
-use Harryes\SentinelLog\Services\SsoAuthenticationService;
-
-Schedule::call(fn () => AuthenticationLog::pruneOlderThan())
-    ->daily()
-    ->name('sentinel-log:prune-auth-logs');
-
-Schedule::call(fn () => app(BruteForceProtectionService::class)->pruneExpired())
-    ->daily()
-    ->name('sentinel-log:prune-blocked-ips');
-
-Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())
-    ->daily()
-    ->name('sentinel-log:prune-location-verifications');
-
-Schedule::call(fn () => app(SessionTrackingService::class)->pruneStale())
-    ->daily()
-    ->name('sentinel-log:prune-stale-sessions');
-
-Schedule::call(fn () => app(SsoAuthenticationService::class)->pruneExpired())
-    ->daily()
-    ->name('sentinel-log:prune-sso-tokens');
+// routes/console.php (Laravel 11+) or App\Console\Kernel::schedule() (Laravel 10)
+Schedule::command('sentinel-log:prune')->daily();
 ```
 
-| Method | What it cleans | Recommended frequency |
-|---|---|---|
-| `AuthenticationLog::pruneOlderThan()` | Auth log entries older than `prune.days` (default 30) | Daily |
-| `BruteForceProtectionService::pruneExpired()` | Expired IP block records from `sentinel_blocked_ips` | Daily |
-| `LocationVerificationService::pruneExpired()` | Expired unactioned location verification tokens | Daily |
-| `SessionTrackingService::pruneStale()` | Session records idle longer than `session.lifetime` | Daily |
-| `SsoAuthenticationService::pruneExpired()` | Expired SSO tokens from `sentinel_sso_tokens` | Daily |
+It runs every cleanup below and prints what it deleted:
 
-You can override the retention period: `AuthenticationLog::pruneOlderThan(90)` keeps 90 days of history.
+| What it deletes | Controlled by |
+|---|---|
+| Authentication log entries older than `prune.days` | `AuthenticationLog::pruneOlderThan()` |
+| Answered (trusted/denied) location checks older than `prune.days` | `LocationVerificationService::pruneActionedOlderThan()` |
+| Expired, unanswered location checks | `LocationVerificationService::pruneExpired()` |
+| Expired IP blocks | `BruteForceProtectionService::pruneExpired()` |
+| Tracked sessions idle longer than `session.lifetime` | `SessionTrackingService::pruneStale()` |
+| Expired SSO tokens | `SsoAuthenticationService::pruneExpired()` |
+
+```php
+'prune' => [
+    'enabled' => env('SENTINEL_LOG_PRUNE_ENABLED', true), // false: the command deletes nothing
+    'days'    => env('SENTINEL_LOG_PRUNE_DAYS', 30),
+],
+```
+
+Run `php artisan sentinel-log:prune --days=90` to use a different retention period once. The individual methods can still be scheduled on their own if you prefer; they do not check `prune.enabled`, because calling one is already an explicit request.
+
+> **Upgrading:** the five separate `Schedule::call(...)` entries from earlier versions of this README still work. You can replace them with the single command.
+
+> **What is stored, and how much:** the device cookie value is stored only as a SHA-256 hash; rows written by earlier versions keep the raw value until they are pruned. User-Agent and other header values are capped at 512 characters. Once an account is throttled or an IP is blocked, further failed attempts are refused without writing a row, so a flood of requests cannot grow the table without bound.
 
 > **Note on IP blocks:** A blocked IP is considered inactive once its `expires_at` timestamp passes — no record deletion is needed for the block to stop working. `pruneExpired()` is purely a housekeeping concern.
 

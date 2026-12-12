@@ -15,6 +15,7 @@ use Harryes\SentinelLog\Listeners\LogSsoLogin;
 use Harryes\SentinelLog\Listeners\LogSuccessfulLogin;
 use Harryes\SentinelLog\Listeners\LogSuccessfulLogout;
 use Harryes\SentinelLog\Listeners\ResetTwoFactorVerification;
+use Harryes\SentinelLog\Console\PruneCommand;
 use Harryes\SentinelLog\Middleware\EnforceGeoFencing;
 use Harryes\SentinelLog\Middleware\EnforceTwoFactorAuthentication;
 use Harryes\SentinelLog\Middleware\TrackSessionActivity;
@@ -38,6 +39,11 @@ class SentinelLogServiceProvider extends ServiceProvider
         $this->publishes([__DIR__ . '/../config/sentinel-log.php' => config_path('sentinel-log.php')], 'sentinel-log-config');
         $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
         $this->loadViewsFrom(__DIR__ . '/../resources/views', 'sentinel-log');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([PruneCommand::class]);
+        }
+
         $this->publishes([__DIR__ . '/../resources/views' => resource_path('views/sentinel-log')], 'sentinel-log-views');
         // Registered first so no other listener sees a 2FA verification left
         // over from an earlier login in the same session.

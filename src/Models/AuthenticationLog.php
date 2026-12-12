@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Harryes\SentinelLog\Models;
 
 use Harryes\SentinelLog\Models\Concerns\HidesSessionSecrets;
+use Harryes\SentinelLog\Models\Concerns\LimitsStoredHeaders;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -27,6 +28,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 class AuthenticationLog extends Model
 {
     use HidesSessionSecrets;
+    use LimitsStoredHeaders;
 
     protected $fillable = [
         'authenticatable_id',

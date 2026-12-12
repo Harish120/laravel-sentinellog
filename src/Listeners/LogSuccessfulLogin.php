@@ -92,7 +92,7 @@ class LogSuccessfulLogin
 
         $sessionId = $session !== null ? $session->session_id : session()->getId();
         $deviceInfo  = $this->fingerprintService->generate();
-        $deviceToken = $deviceInfo['token'] ?? '';
+        $deviceToken = $this->fingerprintService->token();
         $location    = $this->geoService->getLocation(request()->ip());
 
         // Assess against historical data BEFORE recording this login.

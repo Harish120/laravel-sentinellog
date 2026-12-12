@@ -138,6 +138,26 @@ class BruteForceProtectionService
     }
 
     /**
+     * Whether a failed attempt from this IP against this account will be
+     * refused anyway: the IP (or its IPv6 network) is blocked, or the account
+     * is throttled for it. Such attempts are not logged again. They have
+     * already been recorded up to the threshold, and logging every one would
+     * let an attacker grow the table as fast as they can send requests.
+     */
+    public function isThrottled(?string $accountKey, string $ip): bool
+    {
+        if (! config('sentinel-log.brute_force.enabled', true)) {
+            return false;
+        }
+
+        if ($this->isIpBlocked($ip)) {
+            return true;
+        }
+
+        return $accountKey !== null && $this->getAccountAttempts($accountKey, $ip) >= $this->accountThreshold();
+    }
+
+    /**
      * Build the key that identifies the targeted account.
      *
      * When the user exists the key is based on their identity, so the Failed
