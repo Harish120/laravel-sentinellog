@@ -8,14 +8,14 @@ use Harryes\SentinelLog\Services\LocationVerificationService;
 
 function makeVerification(mixed $user): LocationVerification
 {
-    return LocationVerification::create([
-        'authenticatable_type' => get_class($user),
-        'authenticatable_id'   => $user->id,
-        'token'                => \Illuminate\Support\Str::random(64),
-        'ip_address'           => '1.2.3.4',
-        'location'             => ['city' => 'Paris', 'country' => 'France'],
-        'expires_at'           => now()->addMinutes(30),
-    ]);
+    return app(LocationVerificationService::class)->create(
+        user: $user,
+        ip: '1.2.3.4',
+        location: ['city' => 'Paris', 'country' => 'France'],
+        deviceInfo: [],
+        userAgent: 'Pest',
+        sessionId: null,
+    );
 }
 
 it('verify() returns the record on first call', function () {
@@ -23,7 +23,7 @@ it('verify() returns the record on first call', function () {
     $record  = makeVerification($user);
     $service = app(LocationVerificationService::class);
 
-    $result = $service->verify($record->token);
+    $result = $service->verify((string) $record->plainToken());
 
     expect($result)->not->toBeNull()
         ->and($result->id)->toBe($record->id)
@@ -35,8 +35,8 @@ it('verify() returns null on second call — idempotent', function () {
     $record  = makeVerification($user);
     $service = app(LocationVerificationService::class);
 
-    $service->verify($record->token);
-    $second = $service->verify($record->token);
+    $service->verify((string) $record->plainToken());
+    $second = $service->verify((string) $record->plainToken());
 
     expect($second)->toBeNull()
         ->and(AuthenticationLog::where('event_name', 'location_verified')->count())->toBe(1);
@@ -47,7 +47,7 @@ it('deny() returns the record on first call', function () {
     $record  = makeVerification($user);
     $service = app(LocationVerificationService::class);
 
-    $result = $service->deny($record->token);
+    $result = $service->deny((string) $record->plainToken());
 
     expect($result)->not->toBeNull()
         ->and(AuthenticationLog::where('event_name', 'location_denied')->count())->toBe(1);
@@ -58,8 +58,8 @@ it('deny() returns null on second call — idempotent', function () {
     $record  = makeVerification($user);
     $service = app(LocationVerificationService::class);
 
-    $service->deny($record->token);
-    $second = $service->deny($record->token);
+    $service->deny((string) $record->plainToken());
+    $second = $service->deny((string) $record->plainToken());
 
     expect($second)->toBeNull()
         ->and(AuthenticationLog::where('event_name', 'location_denied')->count())->toBe(1);
@@ -70,24 +70,18 @@ it('cannot verify after already denied', function () {
     $record  = makeVerification($user);
     $service = app(LocationVerificationService::class);
 
-    $service->deny($record->token);
-    $result = $service->verify($record->token);
+    $service->deny((string) $record->plainToken());
+    $result = $service->verify((string) $record->plainToken());
 
     expect($result)->toBeNull();
 });
 
 it('returns null for an expired token', function () {
     $user    = makeUser();
-    $record  = LocationVerification::create([
-        'authenticatable_type' => get_class($user),
-        'authenticatable_id'   => $user->id,
-        'token'                => \Illuminate\Support\Str::random(64),
-        'ip_address'           => '1.2.3.4',
-        'location'             => ['city' => 'Berlin', 'country' => 'Germany'],
-        'expires_at'           => now()->subMinute(), // already expired
-    ]);
+    $record  = makeVerification($user);
+    $record->update(['expires_at' => now()->subMinute()]); // already expired
     $service = app(LocationVerificationService::class);
 
-    expect($service->verify($record->token))->toBeNull()
-        ->and($service->deny($record->token))->toBeNull();
+    expect($service->verify((string) $record->plainToken()))->toBeNull()
+        ->and($service->deny((string) $record->plainToken()))->toBeNull();
 });

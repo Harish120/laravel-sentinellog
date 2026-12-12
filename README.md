@@ -96,7 +96,7 @@ This copies the Blade templates to `resources/views/sentinel-log/location/`.
     }
 ```
 
-> **Security:** The `encrypted` cast uses your application's `APP_KEY` to encrypt the 2FA secret in the database. A database dump will not expose raw TOTP secrets. If you have existing unencrypted secrets, re-generate them after adding the cast — existing codes will stop working until the secret is re-saved through the encryption layer.
+> **Security:** Use the `encrypted` cast. It encrypts the 2FA secret with your `APP_KEY`, so a database dump does not expose TOTP secrets. An encrypted secret is 256 characters, so the package's migration creates a `TEXT` column. Installs that ran an earlier version had `VARCHAR(255)`, which rejects or truncates encrypted secrets; run `php artisan migrate` to widen it. If you already have plaintext secrets, adding the cast makes them unreadable (Laravel throws a `DecryptException`). Re-encrypt them once, before you deploy the cast, for example: `User::whereNotNull('two_factor_secret')->each(fn ($u) => DB::table('users')->where('id', $u->id)->update(['two_factor_secret' => encrypt($u->getRawOriginal('two_factor_secret'), false)]));`
 
 ## Configuration
 
@@ -463,7 +463,7 @@ When a user logs in from a city/country they have never used before, SentinelLog
 
 Both confirmation pages are Blade templates you can customise — see the installation steps above.
 
-The links expire after `token_ttl` minutes (default 30). No application code changes are required — the check runs inside the `LogSuccessfulLogin` listener on every login.
+The links expire after `token_ttl` minutes (default 30). Only a SHA-256 hash of each link token is stored, so a leaked table or backup cannot be used to trust or deny anyone's login. No application code changes are required — the check runs inside the `LogSuccessfulLogin` listener on every login.
 
 To disable the feature:
 ```env

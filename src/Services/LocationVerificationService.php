@@ -7,6 +7,7 @@ namespace Harryes\SentinelLog\Services;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\LocationVerification;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -62,18 +63,19 @@ class LocationVerificationService
         ?string $sessionId
     ): LocationVerification {
         $ttlMinutes = config('sentinel-log.location_verification.token_ttl', 30);
+        $token = Str::random(64);
 
         return LocationVerification::create([
             'authenticatable_type' => get_class($user),
             'authenticatable_id' => $user->getKey(),
-            'token' => Str::random(64),
+            'token' => LocationVerification::hashToken($token),
             'session_id' => $sessionId,
             'ip_address' => $ip,
             'location' => $location,
             'user_agent' => $userAgent,
             'device_info' => $deviceInfo,
             'expires_at' => now()->addMinutes($ttlMinutes),
-        ]);
+        ])->withPlainToken($token);
     }
 
     /**
@@ -82,7 +84,7 @@ class LocationVerificationService
      */
     public function findPending(string $token): ?LocationVerification
     {
-        $record = LocationVerification::where('token', $token)->first();
+        $record = $this->query($token)->first();
 
         return ($record && $record->isPending()) ? $record : null;
     }
@@ -94,7 +96,7 @@ class LocationVerificationService
     public function verify(string $token): ?LocationVerification
     {
         return DB::transaction(function () use ($token) {
-            $record = LocationVerification::where('token', $token)->lockForUpdate()->first();
+            $record = $this->query($token)->lockForUpdate()->first();
 
             if (! $record || ! $record->isPending()) {
                 return null;
@@ -126,7 +128,7 @@ class LocationVerificationService
     public function deny(string $token): ?LocationVerification
     {
         return DB::transaction(function () use ($token) {
-            $record = LocationVerification::where('token', $token)->lockForUpdate()->first();
+            $record = $this->query($token)->lockForUpdate()->first();
 
             if (! $record || ! $record->isPending()) {
                 return null;
@@ -158,6 +160,28 @@ class LocationVerificationService
 
             return $record;
         });
+    }
+
+    /**
+     * Records are found by the hash of the token in the link.
+     *
+     * Links emailed before tokens were hashed hold the raw token, which is
+     * also what those rows store, so a raw match is accepted too. That match
+     * is skipped for anything shaped like a SHA-256 hash: otherwise a hash
+     * read from a leaked table could be submitted as if it were a token.
+     * A Str::random(64) token is never all lowercase hex in practice.
+     *
+     * @return Builder<LocationVerification>
+     */
+    private function query(string $token): Builder
+    {
+        $hashes = [LocationVerification::hashToken($token)];
+
+        if (! preg_match('/\A[0-9a-f]{64}\z/', $token)) {
+            $hashes[] = $token;
+        }
+
+        return LocationVerification::whereIn('token', $hashes);
     }
 
     /**

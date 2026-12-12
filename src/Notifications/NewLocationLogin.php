@@ -18,7 +18,24 @@ class NewLocationLogin extends Notification
 {
     use Queueable;
 
-    public function __construct(protected LocationVerification $verification) {}
+    /**
+     * The link token. Kept on the notification itself because the record
+     * stores only its hash, and a queued notification reloads the record.
+     */
+    protected string $token;
+
+    public function __construct(protected LocationVerification $verification, ?string $token = null)
+    {
+        $token ??= $verification->plainToken();
+
+        if ($token === null || $token === '') {
+            throw new \InvalidArgumentException(
+                'NewLocationLogin needs the plain link token: pass the record returned by LocationVerificationService::create().'
+            );
+        }
+
+        $this->token = $token;
+    }
 
     /**
      * @return array<int, string>
@@ -35,8 +52,8 @@ class NewLocationLogin extends Notification
         $country = NotificationFormatter::markdown($location['country'] ?? null);
         $ip = NotificationFormatter::markdown($this->verification->ip_address);
 
-        $verifyUrl = route('sentinel-log.location.verify', $this->verification->token);
-        $denyUrl = route('sentinel-log.location.deny', $this->verification->token);
+        $verifyUrl = route('sentinel-log.location.verify', $this->token);
+        $denyUrl = route('sentinel-log.location.deny', $this->token);
         $expiresIn = config('sentinel-log.location_verification.token_ttl', 30);
 
         // Laravel's MailMessage only renders the LAST ->action() call in the default
@@ -79,8 +96,8 @@ class NewLocationLogin extends Notification
         $country = NotificationFormatter::markdown($location['country'] ?? null);
         $ip = NotificationFormatter::markdown($this->verification->ip_address);
 
-        $verifyUrl = route('sentinel-log.location.verify', $this->verification->token);
-        $denyUrl = route('sentinel-log.location.deny', $this->verification->token);
+        $verifyUrl = route('sentinel-log.location.verify', $this->token);
+        $denyUrl = route('sentinel-log.location.deny', $this->token);
 
         return (new DiscordMessage)->content(
             "**New login location detected**\n" .
@@ -102,8 +119,8 @@ class NewLocationLogin extends Notification
         $country = NotificationFormatter::{$format}($location['country'] ?? null);
         $ip = NotificationFormatter::{$format}($this->verification->ip_address);
 
-        $verifyUrl = route('sentinel-log.location.verify', $this->verification->token);
-        $denyUrl = route('sentinel-log.location.deny', $this->verification->token);
+        $verifyUrl = route('sentinel-log.location.verify', $this->token);
+        $denyUrl = route('sentinel-log.location.deny', $this->token);
 
         return "New login location detected.\n" .
             "Location: {$city}, {$country}\n" .
