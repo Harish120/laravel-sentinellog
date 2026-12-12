@@ -209,9 +209,11 @@ it('mints exactly one device token per login', function () {
     $tracked = SentinelSession::first()?->device_info['token'] ?? null;
     $logged  = AuthenticationLog::where('event_name', 'login')->first()?->device_info['token'] ?? null;
 
+    // Records hold only the token's hash, but it must be the
+    // hash of the one cookie the browser actually received.
     expect($queued)->toBeString()
-        ->and($tracked)->toBe($queued)
-        ->and($logged)->toBe($queued);
+        ->and($tracked)->toBe(hash('sha256', (string) $queued))
+        ->and($logged)->toBe(hash('sha256', (string) $queued));
 });
 
 it('scopes the device cookie like the session cookie', function () {

@@ -10,9 +10,13 @@ return [
         'failed' => true,
     ],
     'table_name' => 'authentication_logs',
+    // Used by the `sentinel-log:prune` command; schedule it daily. Logs hold
+    // IP addresses, locations and attacker-supplied headers, so keep them
+    // only as long as you need them. With `enabled` false the command
+    // deletes nothing.
     'prune' => [
-        'enabled' => true,
-        'days' => 30,
+        'enabled' => env('SENTINEL_LOG_PRUNE_ENABLED', true),
+        'days' => env('SENTINEL_LOG_PRUNE_DAYS', 30),
     ],
     'notifications' => [
         'new_device' => [

@@ -195,6 +195,20 @@ class LocationVerificationService
             ->delete();
     }
 
+    /**
+     * Delete trusted or denied verification records older than the retention
+     * period. They hold an IP, location and User-Agent and have no further use
+     * once answered; pruneExpired() only covers unanswered ones.
+     */
+    public function pruneActionedOlderThan(?int $days = null): int
+    {
+        $days = $days ?? (int) config('sentinel-log.prune.days', 30);
+
+        return LocationVerification::where('created_at', '<', now()->subDays($days))
+            ->where(fn ($query) => $query->whereNotNull('verified_at')->orWhereNotNull('denied_at'))
+            ->delete();
+    }
+
     private function invalidateSession(?string $sessionId): void
     {
         if (! $sessionId) {

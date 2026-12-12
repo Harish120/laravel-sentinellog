@@ -23,6 +23,13 @@ class DeviceFingerprintService
      */
     private const MINTED_ATTRIBUTE = 'sentinel_log.minted_device_token';
 
+    /**
+     * Longest header value kept. Headers are attacker-controlled and stored on
+     * every attempt, so a few kilobytes of User-Agent must not become a few
+     * kilobytes per row.
+     */
+    public const MAX_HEADER_LENGTH = 512;
+
     protected Request $request;
 
     public function __construct(Request $request)
@@ -33,15 +40,31 @@ class DeviceFingerprintService
     /**
      * Generate a device fingerprint for the current request.
      *
-     * The `token` field is the primary device identity signal — a random value
-     * persisted in a long-lived HttpOnly cookie, stable across IP and UA changes.
+     * The `token` field is the primary device identity signal: the SHA-256 hash
+     * of a random value persisted in a long-lived HttpOnly cookie, stable across
+     * IP and UA changes. Only the hash is returned because this array is stored
+     * in the logs, and the raw value is what sessions are bound to: a leaked
+     * table must not hand out working device cookies. Use token() for the raw value.
      * The `hash` field is a secondary header-based signal stored for forensic use.
      *
      * @return array<string, mixed>
      */
     public function generate(): array
     {
-        return ['token' => $this->getOrCreateToken()] + $this->describe($this->request);
+        return ['token' => self::hashToken($this->getOrCreateToken())] + $this->describe($this->request);
+    }
+
+    /**
+     * The raw device token for this request, minting one if the browser has none.
+     */
+    public function token(): string
+    {
+        return $this->getOrCreateToken();
+    }
+
+    public static function hashToken(string $token): string
+    {
+        return hash('sha256', $token);
     }
 
     /**
@@ -53,15 +76,27 @@ class DeviceFingerprintService
      */
     public function describe(Request $request): array
     {
-        $userAgent = (string) $request->userAgent();
+        $userAgent = (string) self::limit($request->userAgent());
 
         return [
             'browser'         => $userAgent ?: null,
-            'accept_language' => $request->header('accept-language'),
-            'accept_encoding' => $request->header('accept-encoding'),
+            'accept_language' => self::limit($request->header('accept-language')),
+            'accept_encoding' => self::limit($request->header('accept-encoding')),
             'platform'        => $this->guessPlatform($userAgent),
             'hash'            => $this->createHash($request),
         ];
+    }
+
+    /**
+     * Cut an attacker-controlled header down to MAX_HEADER_LENGTH characters.
+     */
+    public static function limit(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return mb_strlen($value) > self::MAX_HEADER_LENGTH ? mb_substr($value, 0, self::MAX_HEADER_LENGTH) : $value;
     }
 
     /**
@@ -76,6 +111,8 @@ class DeviceFingerprintService
 
     /**
      * Determine whether this device token has never been seen for this user.
+     * Takes the raw token (token()); logs store its hash, and rows written
+     * before tokens were hashed hold the raw value, so both are matched.
      * A new token means a genuinely new browser, device, or cleared cookies.
      * Returns false on the first-ever login — no baseline to compare against,
      * matching the same guard used in LocationVerificationService::isNewLocation().
@@ -91,7 +128,7 @@ class DeviceFingerprintService
         }
 
         return ! (clone $priorLogins)
-            ->where('device_info->token', $token)
+            ->whereIn('device_info->token', [self::hashToken($token), $token])
             ->exists();
     }
 
