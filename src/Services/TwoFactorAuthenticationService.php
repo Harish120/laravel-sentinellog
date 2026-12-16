@@ -106,7 +106,14 @@ class TwoFactorAuthenticationService
         }
 
         if ($this->isLockedOut($user)) {
-            $this->audit($user, '2fa_locked', false);
+            // Once per lockout: every refused code would otherwise add a row.
+            if (Cache::add(
+                $this->throttleKey($user) . '_logged',
+                true,
+                now()->addSeconds(max(1, $this->secondsUntilUnlocked($user)))
+            )) {
+                $this->audit($user, '2fa_locked', false);
+            }
 
             return false;
         }
