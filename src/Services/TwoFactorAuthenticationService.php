@@ -6,9 +6,9 @@ namespace Harryes\SentinelLog\Services;
 
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
 use Harryes\SentinelLog\Models\AuthenticationLog;
+use Harryes\SentinelLog\Support\AttemptCounter;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\RateLimiter;
 use ParagonIE\ConstantTime\Base32;
 
 class TwoFactorAuthenticationService
@@ -105,28 +105,27 @@ class TwoFactorAuthenticationService
             return false;
         }
 
-        if ($this->isLockedOut($user)) {
-            // Once per lockout: every refused code would otherwise add a row.
-            if (Cache::add(
-                $this->throttleKey($user) . '_logged',
-                true,
-                now()->addSeconds(max(1, $this->secondsUntilUnlocked($user)))
-            )) {
-                $this->audit($user, '2fa_locked', false);
-            }
+        // Count the guess before checking it. Counting afterwards let every
+        // request already in flight have its code checked, so sending guesses in
+        // parallel got around the limit.
+        if (
+            $this->isLockedOut($user)
+            || $this->countAttempt($user) > $this->maxAttempts()
+        ) {
+            $this->auditLockout($user);
 
             return false;
         }
 
         if ($this->verifyCode($secret, $code)) {
-            RateLimiter::clear($this->throttleKey($user));
+            Cache::forget($this->throttleKey($user));
+            Cache::forget($this->throttleKey($user) . '_until');
             $this->markVerified($user);
             $this->audit($user, '2fa_verified', true);
 
             return true;
         }
 
-        RateLimiter::hit($this->throttleKey($user), $this->decayMinutes() * 60);
         $this->audit($user, '2fa_failed', false);
 
         return false;
@@ -137,7 +136,7 @@ class TwoFactorAuthenticationService
      */
     public function isLockedOut(Authenticatable $user): bool
     {
-        return RateLimiter::tooManyAttempts($this->throttleKey($user), $this->maxAttempts());
+        return (int) Cache::get($this->throttleKey($user), 0) >= $this->maxAttempts();
     }
 
     /**
@@ -146,7 +145,7 @@ class TwoFactorAuthenticationService
      */
     public function secondsUntilUnlocked(Authenticatable $user): int
     {
-        return RateLimiter::availableIn($this->throttleKey($user));
+        return max(0, (int) Cache::get($this->throttleKey($user) . '_until', 0) - now()->getTimestamp());
     }
 
     /**
@@ -252,6 +251,38 @@ class TwoFactorAuthenticationService
     protected function decayMinutes(): int
     {
         return max(1, (int) config('sentinel-log.two_factor.decay_minutes', 15));
+    }
+
+    /**
+     * Count a guess, and remember when its window ends for
+     * secondsUntilUnlocked().
+     */
+    protected function countAttempt(Authenticatable $user): int
+    {
+        $key     = $this->throttleKey($user);
+        $seconds = $this->decayMinutes() * 60;
+
+        $attempts = AttemptCounter::hit($key, $seconds);
+
+        if ($attempts === 1) {
+            Cache::put($key . '_until', now()->getTimestamp() + $seconds, $seconds);
+        }
+
+        return $attempts;
+    }
+
+    /**
+     * Log a lockout once, not for every code refused during it.
+     */
+    protected function auditLockout(Authenticatable $user): void
+    {
+        if (Cache::add(
+            $this->throttleKey($user) . '_logged',
+            true,
+            $this->secondsUntilUnlocked($user) ?: $this->decayMinutes() * 60
+        )) {
+            $this->audit($user, '2fa_locked', false);
+        }
     }
 
     protected function audit(Authenticatable $user, string $event, bool $successful): void

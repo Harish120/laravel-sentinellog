@@ -138,6 +138,51 @@ it('locks out after too many wrong codes and refuses even the correct one', func
         ->and($service->isVerified($user))->toBeFalse();
 });
 
+it('does not check more codes than allowed when guesses arrive in parallel', function () {
+    $user = makeTwoFactorUser('user@example.com');
+    Auth::login($user);
+
+    // Stand-in for parallel requests: while one code is being checked, the
+    // next guess starts, so all 20 begin before any of them has finished.
+    $service = new class () extends TwoFactorAuthenticationService {
+        public ?User $target = null;
+
+        public int $started = 1;
+
+        public int $codesChecked = 0;
+
+        public function verifyCode(string $secret, string $code, int $window = 1): bool
+        {
+            $this->codesChecked++;
+
+            if ($this->target !== null && $this->started < 20) {
+                $this->started++;
+                $this->attempt($this->target, $code);
+            }
+
+            return parent::verifyCode($secret, $code, $window);
+        }
+    };
+    $service->target = $user;
+
+    expect($service->attempt($user, 'not-a-code'))->toBeFalse()
+        ->and($service->codesChecked)->toBe(5)
+        ->and($service->isLockedOut($user))->toBeTrue();
+});
+
+it('accepts a correct code on the last allowed attempt', function () {
+    $user    = makeTwoFactorUser('user@example.com');
+    $service = app(TwoFactorAuthenticationService::class);
+    Auth::login($user);
+
+    foreach (range(1, 4) as $i) {
+        $service->attempt($user, 'not-a-code');
+    }
+
+    expect($service->attempt($user, currentCode($user)))->toBeTrue()
+        ->and($service->isLockedOut($user))->toBeFalse();
+});
+
 it('allows the user to try again once the lockout window has passed', function () {
     $user    = makeTwoFactorUser('user@example.com');
     $service = app(TwoFactorAuthenticationService::class);
