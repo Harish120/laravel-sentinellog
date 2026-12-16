@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Notification;
 class SessionTrackingService
 {
     /**
-     * Session data key holding the ID this login was tracked under.
+     * Session data key mapping each guard to the ID its login was tracked under.
      *
      * Most auth scaffolding (Breeze, Fortify, Jetstream) calls
      * $request->session()->regenerate() right after Auth::attempt(), which is
@@ -27,13 +27,12 @@ class SessionTrackingService
      * moments later, but session *data* survives regeneration. Storing the
      * tracking ID in the session lets logout, revocation and the activity
      * middleware always find the right record.
+     *
+     * It is kept per guard because one browser session can be signed in on
+     * several guards (e.g. web and admin), each with its own record. Logging
+     * out of one must not stop the others from being tracked.
      */
-    public const TRACKING_KEY = 'sentinel_log.tracking_id';
-
-    /**
-     * Session data key holding the guard the tracked user logged in through.
-     */
-    public const GUARD_KEY = 'sentinel_log.guard';
+    public const TRACKED_KEY = 'sentinel_log.tracked';
 
     /**
      * Session data key holding when last_activity was last written.
@@ -82,16 +81,18 @@ class SessionTrackingService
 
         $session     = session();
         $sessionId   = $session->getId();
-        $previousId  = $session->get(self::TRACKING_KEY);
+        $guard       = $this->guardName($guard);
+        $previousId  = $this->trackedLogins()[$guard] ?? null;
         $maxSessions = (int) config('sentinel-log.sessions.max_active', 5);
         $fingerprint = $this->fingerprintService->generate();
         $location    = $this->geoService->getLocation($this->request->ip());
 
         $record = DB::transaction(function () use ($authenticatable, $sessionId, $previousId, $maxSessions, $fingerprint, $location) {
-            // Logging in again from the same browser replaces that browser's
-            // earlier record instead of occupying a second slot.
-            if (is_string($previousId) && $previousId !== $sessionId) {
-                $this->queryFor($authenticatable)->where('session_id', $previousId)->delete();
+            // Logging in again on the same guard replaces that guard's earlier
+            // login, so its record must not keep occupying a slot, whichever
+            // user it belonged to.
+            if ($previousId !== null && $previousId !== $sessionId) {
+                SentinelSession::where('session_id', $previousId)->delete();
             }
 
             // Lock rows for this user to prevent concurrent logins bypassing the limit.
@@ -123,8 +124,7 @@ class SessionTrackingService
             );
         });
 
-        $session->put(self::TRACKING_KEY, $sessionId);
-        $session->put(self::GUARD_KEY, $guard);
+        $session->put(self::TRACKED_KEY, [$guard => $sessionId] + $this->trackedLogins());
         $session->put(self::TOUCHED_KEY, now()->getTimestamp());
 
         // The raw token: $fingerprint only carries its hash, for storage.
@@ -140,19 +140,70 @@ class SessionTrackingService
     }
 
     /**
-     * The ID the current session was tracked under, which stays stable even
-     * after the framework regenerates the real session ID. Falls back to the
-     * live session ID for sessions tracked before this key existed.
+     * The tracking ID of every guard signed in and tracked in this session.
+     *
+     * @return array<string, string> guard name => tracking ID
      */
-    public function currentTrackingId(): ?string
+    public function trackedLogins(): array
+    {
+        if (! app()->bound('session')) {
+            return [];
+        }
+
+        return array_filter(
+            (array) session()->get(self::TRACKED_KEY, []),
+            fn ($id) => is_string($id) && $id !== ''
+        );
+    }
+
+    /**
+     * The ID a guard's login was tracked under (the default guard when none is
+     * given), which stays stable even after the framework regenerates the real
+     * session ID. Falls back to the live session ID for logins that were not
+     * tracked, or were tracked before this key existed.
+     */
+    public function currentTrackingId(?string $guard = null): ?string
     {
         if (! app()->bound('session')) {
             return null;
         }
 
-        $trackingId = session()->get(self::TRACKING_KEY);
+        return $this->trackedLogins()[$this->guardName($guard)] ?? session()->getId();
+    }
 
-        return is_string($trackingId) && $trackingId !== '' ? $trackingId : session()->getId();
+    /**
+     * Stop tracking a guard's login: delete its record and forget it in this
+     * session. Logins on other guards stay tracked.
+     */
+    public function endTracking(?string $guard = null): void
+    {
+        if (! app()->bound('session')) {
+            return;
+        }
+
+        $tracked = $this->trackedLogins();
+        $guard   = $this->guardName($guard);
+
+        if (isset($tracked[$guard])) {
+            $this->terminate($tracked[$guard]);
+        } elseif ($tracked === []) {
+            // Logged in before tracking IDs were kept in the session. Not done
+            // when other guards are tracked: the live ID could be one of theirs.
+            $this->terminate(session()->getId());
+        }
+
+        unset($tracked[$guard]);
+
+        if ($tracked === []) {
+            session()->forget([self::TRACKED_KEY, self::TOUCHED_KEY, self::BINDING_KEY, self::BINDING_CONFIRMED_KEY]);
+        } else {
+            session()->put(self::TRACKED_KEY, $tracked);
+        }
+    }
+
+    private function guardName(?string $guard): string
+    {
+        return $guard ?? (string) config('auth.defaults.guard');
     }
 
     /**
@@ -236,6 +287,13 @@ class SessionTrackingService
 
         $confirmed = (bool) $session->get(self::BINDING_CONFIRMED_KEY, false);
         $token     = $this->fingerprintService->tokenFrom($request);
+
+        // The session cookie's settings changed since this login, and the browser
+        // still has the device cookie from before. It is the same device.
+        $earlier = $this->fingerprintService->defaultScopeTokenFrom($request);
+        if ($token === null && $earlier !== null && hash_equals($expected, $this->bindingHash($earlier))) {
+            return false;
+        }
 
         // No token at all: suspicious only once the real browser has proven it
         // holds one. Before that the cookie may still be on its way.

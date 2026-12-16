@@ -224,7 +224,8 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 - Only sessions active within your `session.lifetime` count toward `max_active`. A browser that was closed without logging out stops holding a slot once its session expires.
 - Each login is tracked under the session ID it had at login time, and that ID is kept in the session data. Logout and revocation therefore still find the right record after your login controller calls `$request->session()->regenerate()`, as Breeze, Fortify and Jetstream all do.
 - The `TrackSessionActivity` middleware refreshes `last_activity` and logs out sessions that have been revoked, for example through "deny this login". If you set `track_activity` to `false`, apply the `sentinel-log.sessions` middleware alias to your authenticated routes yourself, or revocation will not take effect.
-- **Hijacking is detected after login, not only at it.** Each session is bound to the long-lived, HttpOnly device cookie it logged in with. If the session cookie turns up in a browser without that device cookie, or with a different one, the request is logged as `hijacking_detected` and the user is alerted (once per session). With `binding_action` set to `logout`, the default, the session is also revoked everywhere, including the real user's copy, so they sign in again with a fresh session. A brand-new browser is not challenged before its device cookie has arrived. The device cookie uses your `session.domain` and `session.path`, so it is sent wherever the session cookie is.
+- **Hijacking is detected after login, not only at it.** Each session is bound to the long-lived, HttpOnly device cookie it logged in with. If the session cookie turns up in a browser without that device cookie, or with a different one, the request is logged as `hijacking_detected` and the user is alerted (once per session). With `binding_action` set to `logout`, the default, the session is also revoked everywhere, including the real user's copy, so they sign in again with a fresh session. A brand-new browser is not challenged before its device cookie has arrived. The device cookie follows your `session.domain`, `session.path` and `session.same_site` settings, so it is sent wherever the session cookie is.
+- **Several guards in one browser are tracked separately.** Logging out of one guard, or having its login revoked, leaves logins on other guards signed in and protected. A stolen session cookie exposes all of them, so hijacking detection ends them all and alerts each user.
 
 ### Brute Force Protection
 ```php
@@ -428,7 +429,7 @@ SSO tokens are:
 SentinelLog uses a **persistent cookie token** as the primary device identity signal — the same approach used by GitHub, Google, and Stripe.
 
 **How it works:**
-- On first login from a browser, a cryptographically random 64-character token is generated and stored in a long-lived `sentinel_device_token` cookie (2 years, HttpOnly, SameSite=Lax)
+- On first login from a browser, a cryptographically random 64-character token is generated and stored in a long-lived `sentinel_device_token` cookie (2 years, HttpOnly, SameSite=Lax). With non-default `session.domain`, `session.path` or `session.same_site` settings it follows them, and its name gets a short suffix
 - On every subsequent login, the cookie is read and looked up in the login history
 - If the token is not found → new device → `NewDeviceLogin` notification sent
 - If the token is found → recognised device → no notification

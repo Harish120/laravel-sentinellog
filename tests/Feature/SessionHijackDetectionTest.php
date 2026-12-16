@@ -6,6 +6,7 @@ use Harryes\SentinelLog\Middleware\TrackSessionActivity;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\SentinelSession;
 use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
+use Harryes\SentinelLog\Services\DeviceFingerprintService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
@@ -85,7 +86,7 @@ it('logs out a stolen session cookie replayed without the device cookie', functi
     $token = Str::random(64);
     $user  = makeUser();
     loginFromDevice($user, $token);
-    $trackingId = session(SessionTrackingService::TRACKING_KEY);
+    $trackingId = app(SessionTrackingService::class)->currentTrackingId();
 
     expect(requestAs(null, '203.0.113.66'))->toBe('logged-out')
         ->and(Auth::check())->toBeFalse()
@@ -150,7 +151,7 @@ it('ends the real user\'s copy of a hijacked session too', function () {
     $token = Str::random(64);
     $user  = makeUser();
     loginFromDevice($user, $token);
-    $trackingId = session(SessionTrackingService::TRACKING_KEY);
+    $trackingId = app(SessionTrackingService::class)->currentTrackingId();
 
     requestAs(null);
 
@@ -220,7 +221,7 @@ it('scopes the device cookie like the session cookie', function () {
     config(['session.domain' => '.example.com', 'session.path' => '/app']);
     loginFromDevice(makeUser(), null);
 
-    $cookie = Cookie::queued(DEVICE_COOKIE, null, '/app');
+    $cookie = Cookie::queued(DeviceFingerprintService::cookieName(), null, '/app');
 
     expect($cookie)->not->toBeNull()
         ->and($cookie->getDomain())->toBe('.example.com')

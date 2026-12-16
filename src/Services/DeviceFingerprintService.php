@@ -109,9 +109,20 @@ class DeviceFingerprintService
      */
     public function tokenFrom(Request $request): ?string
     {
+        $token = $request->cookie(self::cookieName());
+
+        return self::isToken($token) ? $token : null;
+    }
+
+    /**
+     * The device token from a cookie issued under the default scope, which may
+     * no longer be the current one if the session cookie's settings changed.
+     */
+    public function defaultScopeTokenFrom(Request $request): ?string
+    {
         $token = $request->cookie(self::COOKIE_NAME);
 
-        return is_string($token) && strlen($token) === self::TOKEN_LENGTH ? $token : null;
+        return self::isToken($token) ? $token : null;
     }
 
     /**
@@ -140,7 +151,7 @@ class DeviceFingerprintService
     /**
      * Read the device token from the incoming cookie.
      * If absent, mint a cryptographically random token and queue it on the response
-     * as a long-lived, HttpOnly, SameSite=Lax cookie.
+     * as a long-lived, HttpOnly cookie.
      */
     private function getOrCreateToken(): string
     {
@@ -151,29 +162,69 @@ class DeviceFingerprintService
             return $existing;
         }
 
-        $token = Str::random(self::TOKEN_LENGTH);
+        // A browser known under another scope keeps its identity, so changing
+        // the session cookie's settings doesn't make every device look new.
+        $token = $this->defaultScopeTokenFrom($this->request) ?? Str::random(self::TOKEN_LENGTH);
         $this->request->attributes->set(self::MINTED_ATTRIBUTE, $token);
 
-        // Scoped like the session cookie: sessions are bound to this token, so
-        // wherever the session cookie is sent, the device cookie must be too.
-        $path   = config('session.path', '/');
-        $domain = config('session.domain');
+        [$domain, $path, $sameSite] = self::cookieScope();
 
         Cookie::queue(
             Cookie::make(
-                name: self::COOKIE_NAME,
+                name: self::cookieName(),
                 value: $token,
                 minutes: self::COOKIE_LIFETIME,
-                path: is_string($path) && $path !== '' ? $path : '/',
-                domain: is_string($domain) && $domain !== '' ? $domain : null,
+                path: $path,
+                domain: $domain,
                 secure: (bool) config('session.secure', false),
                 httpOnly: true,
                 raw: false,
-                sameSite: 'Lax',
+                sameSite: $sameSite,
             )
         );
 
         return $token;
+    }
+
+    /**
+     * The device cookie is scoped like the session cookie: sessions are bound to
+     * this token, so wherever the session cookie is sent, it must be sent too.
+     *
+     * @return array{?string, string, string} domain, path, SameSite
+     */
+    private static function cookieScope(): array
+    {
+        $domain = config('session.domain');
+        $path   = config('session.path');
+
+        return [
+            is_string($domain) && $domain !== '' ? $domain : null,
+            is_string($path) && $path !== '' ? $path : '/',
+            strtolower((string) config('session.same_site')) === 'none' ? 'none' : 'lax',
+        ];
+    }
+
+    /**
+     * The cookie's name includes its scope unless that is the default one.
+     * Browsers keep same-named cookies with different scopes side by side and
+     * send both, so a cookie left over from a narrower scope would otherwise
+     * shadow the right one and make a genuine session look hijacked.
+     */
+    public static function cookieName(): string
+    {
+        $scope = self::cookieScope();
+
+        return $scope === [null, '/', 'lax']
+            ? self::COOKIE_NAME
+            : self::COOKIE_NAME . '_' . substr(hash('sha256', implode('|', $scope)), 0, 8);
+    }
+
+    /**
+     * @phpstan-assert-if-true string $value
+     */
+    private static function isToken(mixed $value): bool
+    {
+        return is_string($value) && strlen($value) === self::TOKEN_LENGTH;
     }
 
     /**

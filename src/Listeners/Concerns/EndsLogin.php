@@ -23,7 +23,8 @@ trait EndsLogin
      * Sign the user out of the guard they just logged in through. A bare
      * Auth::logout() acts on the default guard: a login refused on another
      * guard would stay signed in, and whoever was signed in on the default
-     * guard would be logged out instead.
+     * guard would be logged out instead. The Logout listener then removes the
+     * tracking record.
      */
     private function signOut(Login $event): void
     {
@@ -46,7 +47,7 @@ trait EndsLogin
         } catch (Throwable $e) {
             // Each step may hit the same failure, so one must not stop the other.
             foreach ([
-                fn () => $this->sessionService->terminate($this->sessionService->currentTrackingId()),
+                fn () => $this->sessionService->endTracking($event->guard),
                 fn () => $this->signOut($event),
             ] as $step) {
                 try {
