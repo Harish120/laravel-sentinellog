@@ -12,7 +12,6 @@ use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -334,13 +333,10 @@ class SessionTrackingService
      */
     public function detectHijacking(SentinelSession $currentSession): ?array
     {
-        $user = Auth::user();
-        if (! $user) {
-            return null;
-        }
-
-        $activeSessions = SentinelSession::where('authenticatable_id', $user->getKey())
-            ->where('authenticatable_type', get_class($user))
+        // Use the session's own user: Auth::user() is the default guard's, which
+        // is someone else (or nobody) when the login was on another guard.
+        $activeSessions = SentinelSession::where('authenticatable_id', $currentSession->authenticatable_id)
+            ->where('authenticatable_type', $currentSession->authenticatable_type)
             ->where('session_id', '!=', $currentSession->session_id)
             ->where('last_activity', '>=', now()->subMinutes(30))
             ->get();

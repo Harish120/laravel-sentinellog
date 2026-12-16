@@ -6,6 +6,7 @@ namespace Harryes\SentinelLog\Listeners;
 
 use Exception;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
+use Harryes\SentinelLog\Listeners\Concerns\EndsLogin;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Notifications\NewDeviceLogin;
 use Harryes\SentinelLog\Notifications\NewLocationLogin;
@@ -19,13 +20,14 @@ use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Notifications\Notification as BaseNotification;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 class LogSuccessfulLogin
 {
+    use EndsLogin;
+
     protected DeviceFingerprintService $fingerprintService;
 
     protected GeolocationService $geoService;
@@ -56,33 +58,7 @@ class LogSuccessfulLogin
 
     public function handle(Login $event): void
     {
-        try {
-            $this->process($event);
-        } catch (HttpException $e) {
-            throw $e; // a deliberate refusal, already logged out
-        } catch (Throwable $e) {
-            // The user is already signed in when this event fires. Failing here
-            // without signing them out would leave a session that is neither
-            // tracked nor logged, and can't be revoked.
-            $this->abandonLogin($event);
-
-            throw $e;
-        }
-    }
-
-    private function abandonLogin(Login $event): void
-    {
-        // Each step may hit the same failure, so one must not stop the other.
-        foreach ([
-            fn () => $this->sessionService->terminate($this->sessionService->currentTrackingId()),
-            fn () => Auth::guard($event->guard)->logout(),
-        ] as $step) {
-            try {
-                $step();
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
+        $this->endLoginOnFailure($event, fn () => $this->process($event));
     }
 
     /**
@@ -105,7 +81,7 @@ class LogSuccessfulLogin
         }
 
         if ($this->bruteForceService->isIpBlocked(request()->ip())) {
-            Auth::logout();
+            $this->signOut($event);
             $this->sessionService->terminate($this->sessionService->currentTrackingId());
             abort(403, 'Your IP has been blocked due to suspicious activity.');
         }
@@ -113,7 +89,7 @@ class LogSuccessfulLogin
         // A throttled account must stay throttled even when the attacker finally
         // guesses the right password, otherwise the throttle is meaningless.
         if ($this->bruteForceService->isAccountLocked($event->user, request()->ip())) {
-            Auth::logout();
+            $this->signOut($event);
             $this->sessionService->terminate(session()->getId());
             abort(429, 'Too many login attempts. Please try again later.');
         }
@@ -133,7 +109,7 @@ class LogSuccessfulLogin
                 'is_successful'        => false,
                 'event_at'             => now(),
             ]);
-            Auth::logout();
+            $this->signOut($event);
             abort(403, $e->getMessage());
         }
 
@@ -158,7 +134,7 @@ class LogSuccessfulLogin
         try {
             $this->bruteForceService->checkGeoFence($event->user);
         } catch (HttpException $e) {
-            Auth::logout();
+            $this->signOut($event);
             $this->sessionService->terminate($sessionId);
             throw $e;
         }

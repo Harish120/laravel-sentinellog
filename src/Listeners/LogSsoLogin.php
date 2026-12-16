@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Listeners\Concerns\EndsLogin;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\BruteForceProtectionService;
 use Harryes\SentinelLog\Services\DeviceFingerprintService;
@@ -11,11 +12,12 @@ use Harryes\SentinelLog\Services\GeolocationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\SsoAuthenticationService;
 use Illuminate\Auth\Events\Login;
-use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class LogSsoLogin
 {
+    use EndsLogin;
+
     protected DeviceFingerprintService $fingerprintService;
 
     protected GeolocationService $geoService;
@@ -51,12 +53,17 @@ class LogSsoLogin
             return;
         }
 
+        $this->endLoginOnFailure($event, fn () => $this->process($event));
+    }
+
+    private function process(Login $event): void
+    {
         // Auth::login() already completed, so log out before re-throwing to
         // prevent an auth bypass on the next request.
         try {
             $this->bruteForceService->checkGeoFence($event->user);
         } catch (HttpException $e) {
-            Auth::logout();
+            $this->signOut($event);
             throw $e;
         }
 
@@ -65,7 +72,7 @@ class LogSsoLogin
         try {
             $session = $this->sessionService->track($user, $event->guard);
         } catch (\Exception $e) {
-            Auth::logout();
+            $this->signOut($event);
             abort(403, $e->getMessage());
         }
 
