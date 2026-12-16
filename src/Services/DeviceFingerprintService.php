@@ -88,7 +88,10 @@ class DeviceFingerprintService
     }
 
     /**
-     * Cut an attacker-controlled header down to MAX_HEADER_LENGTH characters.
+     * Make an attacker-controlled header safe to store: valid UTF-8, no NUL
+     * bytes, at most MAX_HEADER_LENGTH characters. Headers can hold any bytes,
+     * and invalid UTF-8 makes JSON encoding (and some databases) throw, which
+     * would abort the login listeners halfway through.
      */
     public static function limit(?string $value): ?string
     {
@@ -96,7 +99,9 @@ class DeviceFingerprintService
             return null;
         }
 
-        return mb_strlen($value) > self::MAX_HEADER_LENGTH ? mb_substr($value, 0, self::MAX_HEADER_LENGTH) : $value;
+        $value = str_replace("\0", '', mb_scrub($value, 'UTF-8'));
+
+        return mb_strlen($value, 'UTF-8') > self::MAX_HEADER_LENGTH ? mb_substr($value, 0, self::MAX_HEADER_LENGTH, 'UTF-8') : $value;
     }
 
     /**
