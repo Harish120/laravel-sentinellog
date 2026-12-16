@@ -17,9 +17,12 @@ use Harryes\SentinelLog\Services\LocationVerificationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Notifications\Notification as BaseNotification;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Throwable;
 
 class LogSuccessfulLogin
 {
@@ -52,6 +55,50 @@ class LogSuccessfulLogin
     }
 
     public function handle(Login $event): void
+    {
+        try {
+            $this->process($event);
+        } catch (HttpException $e) {
+            throw $e; // a deliberate refusal, already logged out
+        } catch (Throwable $e) {
+            // The user is already signed in when this event fires. Failing here
+            // without signing them out would leave a session that is neither
+            // tracked nor logged, and can't be revoked.
+            $this->abandonLogin($event);
+
+            throw $e;
+        }
+    }
+
+    private function abandonLogin(Login $event): void
+    {
+        // Each step may hit the same failure, so one must not stop the other.
+        foreach ([
+            fn () => $this->sessionService->terminate($this->sessionService->currentTrackingId()),
+            fn () => Auth::guard($event->guard)->logout(),
+        ] as $step) {
+            try {
+                $step();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+    }
+
+    /**
+     * Send an alert without letting a delivery failure (e.g. the mail server
+     * being down) block the login.
+     */
+    private function alert(Authenticatable $user, BaseNotification $notification): void
+    {
+        try {
+            Notification::send($user, $notification);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function process(Login $event): void
     {
         if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.login', true)) {
             return;
@@ -151,7 +198,7 @@ class LogSuccessfulLogin
         }
 
         if ($isNewDevice) {
-            Notification::send($event->user, new NewDeviceLogin($log));
+            $this->alert($event->user, new NewDeviceLogin($log));
         }
 
         if ($isNewLocation) {
@@ -163,14 +210,14 @@ class LogSuccessfulLogin
                 userAgent: request()->userAgent() ?? '',
                 sessionId: $sessionId,
             );
-            Notification::send($event->user, new NewLocationLogin($verification));
+            $this->alert($event->user, new NewLocationLogin($verification));
         }
 
         if ($session !== null) {
             $hijacking = $this->sessionService->detectHijacking($session);
             if ($hijacking) {
                 if (config('sentinel-log.notifications.session_hijacking.enabled', true)) {
-                    Notification::send($event->user, new SessionHijackingDetected($hijacking['session'], $hijacking['reason']));
+                    $this->alert($event->user, new SessionHijackingDetected($hijacking['session'], $hijacking['reason']));
                 }
                 AuthenticationLog::create([
                     'authenticatable_id' => $event->user->getKey(),

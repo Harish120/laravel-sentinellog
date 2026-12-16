@@ -10,6 +10,7 @@ use Harryes\SentinelLog\Services\BruteForceProtectionService;
 use Harryes\SentinelLog\Services\DeviceFingerprintService;
 use Harryes\SentinelLog\Services\GeolocationService;
 use Illuminate\Auth\Events\Failed;
+use Throwable;
 
 class LogFailedLogin
 {
@@ -41,7 +42,14 @@ class LogFailedLogin
         // writing another row or sending another alert. This caps how many rows
         // (each holding attacker-chosen headers) a flood of attempts can create.
         if (! $this->bruteForceService->isThrottled($accountKey, (string) request()->ip())) {
-            $this->record($event);
+            // Logging must never decide whether the attempt is counted. If it
+            // could throw past this point, anything that breaks it (a bad
+            // header, the database, the mail server) would switch throttling off.
+            try {
+                $this->record($event);
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
 
         $this->bruteForceService->checkGeoFence($event->user);
