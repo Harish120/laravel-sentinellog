@@ -6,6 +6,7 @@ namespace Harryes\SentinelLog\Services;
 
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\BlockedIp;
+use Harryes\SentinelLog\Support\AttemptCounter;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -331,15 +332,12 @@ class BruteForceProtectionService
 
     /**
      * Atomically increment a counter, starting a fixed window on first use.
-     * Cache::add() only writes when the key is missing, and increment() is
-     * atomic on the cache stores that support locking (redis, memcached,
+     * It is atomic on the cache stores that support it (redis, memcached,
      * database), so parallel requests cannot all read the same stale count.
      */
     protected function hit(string $key): int
     {
-        Cache::add($key, 0, now()->addMinutes((int) config('sentinel-log.brute_force.window', 15)));
-
-        return (int) Cache::increment($key);
+        return AttemptCounter::hit($key, max(1, (int) config('sentinel-log.brute_force.window', 15)) * 60);
     }
 
     protected function accountThreshold(): int
