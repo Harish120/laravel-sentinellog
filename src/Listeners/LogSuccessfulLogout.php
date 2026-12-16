@@ -23,10 +23,6 @@ class LogSuccessfulLogout
 
     public function handle(Logout $event): void
     {
-        if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.logout', true)) {
-            return;
-        }
-
         // Guard against null — Auth::logout() called on an already-logged-out guard
         // (which can happen in error-path listeners) fires a second Logout event
         // with $user = null.
@@ -36,7 +32,15 @@ class LogSuccessfulLogout
 
         // Use the ID this login was tracked under. The live session ID has usually
         // been regenerated since then and would not match the stored record.
-        $sessionId = $this->sessionService->currentTrackingId() ?? session()->getId();
+        $sessionId = $this->sessionService->currentTrackingId($event->guard) ?? session()->getId();
+
+        // Done first, and even when logout logging is off: the login is over
+        // whether or not it can be, or should be, written to the log.
+        $this->sessionService->endTracking($event->guard);
+
+        if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.logout', true)) {
+            return;
+        }
 
         AuthenticationLog::create([
             'authenticatable_id'   => $event->user->getKey(),
@@ -48,14 +52,6 @@ class LogSuccessfulLogout
             'location'             => $this->geoService->getLocation(request()->ip()),
             'is_successful'        => true,
             'event_at'             => now(),
-        ]);
-
-        $this->sessionService->terminate($sessionId);
-
-        session()->forget([
-            SessionTrackingService::TRACKING_KEY,
-            SessionTrackingService::GUARD_KEY,
-            SessionTrackingService::TOUCHED_KEY,
         ]);
     }
 }

@@ -82,7 +82,6 @@ class LogSuccessfulLogin
 
         if ($this->bruteForceService->isIpBlocked(request()->ip())) {
             $this->signOut($event);
-            $this->sessionService->terminate($this->sessionService->currentTrackingId());
             abort(403, 'Your IP has been blocked due to suspicious activity.');
         }
 
@@ -90,7 +89,6 @@ class LogSuccessfulLogin
         // guesses the right password, otherwise the throttle is meaningless.
         if ($this->bruteForceService->isAccountLocked($event->user, request()->ip())) {
             $this->signOut($event);
-            $this->sessionService->terminate(session()->getId());
             abort(429, 'Too many login attempts. Please try again later.');
         }
 
@@ -135,7 +133,6 @@ class LogSuccessfulLogin
             $this->bruteForceService->checkGeoFence($event->user);
         } catch (HttpException $e) {
             $this->signOut($event);
-            $this->sessionService->terminate($sessionId);
             throw $e;
         }
 
