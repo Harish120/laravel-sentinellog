@@ -195,6 +195,10 @@ class BruteForceProtectionService
      * Check geo-fencing rules.
      * Pass the authenticated user when available so the audit log entry
      * can be correlated to a specific account.
+     *
+     * Every refusal aborts, but the same visitor and account are logged once per
+     * `window`. This also runs as route middleware, where anyone can trigger it
+     * on every request, so logging each one would let them fill the table.
      */
     public function checkGeoFence(?Authenticatable $user = null): void
     {
@@ -219,18 +223,32 @@ class BruteForceProtectionService
         }
 
         if ($country && ! in_array($country, $allowedCountries, true)) {
-            AuthenticationLog::create([
-                'authenticatable_id'   => $user?->getKey(),
-                'authenticatable_type' => $user !== null ? get_class($user) : null,
-                'event_name'           => 'geo_fence_blocked',
-                'ip_address'           => $this->request->ip(),
-                'user_agent'           => $this->request->userAgent(),
-                'location'             => $location,
-                'is_successful'        => false,
-                'event_at'             => now(),
-            ]);
+            if ($this->shouldLogGeoFenceBlock($user)) {
+                AuthenticationLog::create([
+                    'authenticatable_id'   => $user?->getKey(),
+                    'authenticatable_type' => $user !== null ? get_class($user) : null,
+                    'event_name'           => 'geo_fence_blocked',
+                    'ip_address'           => $this->request->ip(),
+                    'user_agent'           => $this->request->userAgent(),
+                    'location'             => $location,
+                    'is_successful'        => false,
+                    'event_at'             => now(),
+                ]);
+            }
+
             abort(403, 'Login not allowed from your location.');
         }
+    }
+
+    private function shouldLogGeoFenceBlock(?Authenticatable $user): bool
+    {
+        $visitor = $this->networkKey((string) $this->request->ip()) . '|' . $this->accountKey($user);
+
+        return Cache::add(
+            'sentinel_geo_fence_logged_' . hash('sha256', $visitor),
+            true,
+            now()->addMinutes(max(1, (int) config('sentinel-log.brute_force.window', 15)))
+        );
     }
 
     /**

@@ -52,8 +52,10 @@ class LogFailedLogin
             }
         }
 
-        $this->bruteForceService->checkGeoFence($event->user);
+        // Counted before the geo-fence can refuse it. Otherwise guesses from a
+        // blocked country would never be throttled.
         $this->bruteForceService->checkBruteForce($accountKey);
+        $this->bruteForceService->checkGeoFence($event->user);
     }
 
     private function record(Failed $event): void

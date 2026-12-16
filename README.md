@@ -245,7 +245,7 @@ There are two layers of protection:
 - **Per account + IP**: after `threshold` failures against one account from one IP, that account is throttled from that IP for the rest of the window, even if the correct password is then supplied. Other users on the same IP (an office, a university, a mobile carrier) are unaffected, so nobody can lock everyone out by typing junk credentials.
 - **Per IP**: after `ip_threshold` failures across any accounts, the IP is blocked for `block_duration` hours. This catches password spraying. A successful login does **not** reset this counter, so an attacker can't reset it by logging into an account of their own.
 
-Counters are atomic on cache stores that support it (Redis, Memcached, database). Use one of those in production rather than the `file` store.
+**Use the Redis, Memcached or database cache store in production.** Their counters are atomic. The `file` store's are not, so an attacker sending guesses in parallel can get several more than `threshold` through before the throttle applies.
 
 > **Behind a load balancer, CDN or reverse proxy?** Brute force protection, geo-fencing and the audit log all rely on `$request->ip()`. You **must** configure Laravel's [trusted proxies](https://laravel.com/docs/requests#configuring-trusted-proxies) correctly:
 > - **Not configured:** every visitor appears to come from the proxy's IP. All users then share one counter, and a handful of failed logins can block the whole site.
@@ -286,6 +286,8 @@ Whenever a location can't be determined, the country is `Unknown`.
 `block_unknown` decides what happens when the location lookup fails:
 - `true` (the default) fails closed. That's safer, but a provider outage, or an attacker exhausting its quota, blocks every login.
 - `false` fails open during outages.
+
+Every request from a blocked country is refused, but `geo_fence_blocked` is logged only once per visitor and account within `brute_force.window`. Failed logins from blocked countries count toward the brute-force limits like any others.
 
 Private-network and localhost IPs (`Local`) are blocked unless you add `Local` to `allowed_countries`.
 
@@ -363,7 +365,7 @@ Verify 2FA code:
     })->name('two-factor.verify')->middleware('auth');
 ```
 
-`attempt()` checks the code, limits wrong guesses per user and blocks replayed codes. On success it marks the session as verified **for that user** and regenerates the session ID. Every 2FA attempt is also written to the audit log (`2fa_verified`, `2fa_failed`, `2fa_locked`).
+`attempt()` checks the code, limits wrong guesses per user and blocks replayed codes. On success it marks the session as verified **for that user** and regenerates the session ID. 2FA attempts are also written to the audit log as `2fa_verified` or `2fa_failed`, and a lockout as one `2fa_locked` entry.
 
 > **Upgrading from an earlier version?** Replace `verifyCode()` + `session(['2fa_verified' => true])` with `attempt()`. The old flag still works, but it is now cleared on every login and logout and bound to the user the first time the middleware sees it. That closes a bypass where a 2FA pass on one account carried over to another account logged in later in the same session. Calling `verifyCode()` directly is not rate limited, so switch to `attempt()` to get brute-force protection.
 >
