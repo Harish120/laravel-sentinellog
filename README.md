@@ -4,8 +4,7 @@
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![PHP Version](https://img.shields.io/badge/PHP-8.2%20%7C%208.3%20%7C%208.4%20%7C%208.5-blue)](https://php.net)
 [![Laravel Version](https://img.shields.io/badge/Laravel-10.x%20%7C%2011.x%20%7C%2012.x%20%7C%2013.x-blue)](https://laravel.com)
-[![Tests](https://img.shields.io/badge/tests-52%20passing-brightgreen)](https://github.com/Harish120/laravel-sentinellog/actions)
-[![Stable](https://img.shields.io/badge/stable-v1.0.0-brightgreen)](https://packagist.org/packages/harryes/laravel-sentinellog)
+[![CI](https://github.com/Harish120/laravel-sentinellog/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Harish120/laravel-sentinellog/actions/workflows/ci.yml)
 
 **Laravel SentinelLog** is a powerful, all-in-one authentication logging and security package for Laravel. It provides advanced features like device tracking, 2FA, session management, brute force protection, geo-fencing, and SSO support, ensuring security while keeping users informed.
 
@@ -97,6 +96,10 @@ This copies the Blade templates to `resources/views/sentinel-log/location/`.
 ```
 
 > **Security:** Use the `encrypted` cast. It encrypts the 2FA secret with your `APP_KEY`, so a database dump does not expose TOTP secrets. An encrypted secret is 256 characters, so the package's migration creates a `TEXT` column. Installs that ran an earlier version had `VARCHAR(255)`, which rejects or truncates encrypted secrets; run `php artisan migrate` to widen it. If you already have plaintext secrets, adding the cast makes them unreadable (Laravel throws a `DecryptException`). Re-encrypt them once, before you deploy the cast, for example: `User::whereNotNull('two_factor_secret')->each(fn ($u) => DB::table('users')->where('id', $u->id)->update(['two_factor_secret' => encrypt($u->getRawOriginal('two_factor_secret'), false)]));`
+
+## Upgrading
+
+Upgrading from 1.1.0 or earlier? Read the [upgrade guide](UPGRADE.md): 1.2.0 is a security release, and apps that use 2FA or SSO need small changes. The [changelog](CHANGELOG.md) lists what changed.
 
 ## Configuration
 

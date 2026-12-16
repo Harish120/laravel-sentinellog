@@ -1,0 +1,53 @@
+# Changelog
+
+Notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). For versions before 1.2.0, see the [GitHub releases](https://github.com/Harish120/laravel-sentinellog/releases).
+
+## [1.2.0] - 2026-12-16
+
+A security release. **Everyone on 1.1.0 or earlier should upgrade**, and apps that use 2FA also need a small code change. See [UPGRADE.md](UPGRADE.md).
+
+### Security
+
+- **2FA bypass:** a 2FA pass was not tied to a user, so someone with a stolen password could pass 2FA on their own account, log in as the victim in the same session and skip the victim's 2FA. Verification now belongs to one user and is cleared on logout or when another user logs in.
+- **2FA guessing:** codes could be guessed without limit. The new `TwoFactorAuthenticationService::attempt()` limits wrong codes per user.
+- **2FA `required`:** users whose model can't do 2FA were let through. They now get a 403.
+- **Brute force lockouts:** five junk attempts blocked a whole IP for 24 hours, including everyone behind a shared one. Failures are now throttled per account and IP, with a separate, higher limit for blocking an IP. Counting is atomic, and IPv6 addresses are grouped by network.
+- **Geo-fenced guesses** now count towards the brute-force limits.
+- **Session lockouts and revocation:** stale session records could lock users out permanently, and "deny this login" did not end the attacker's session. Both are fixed for every session driver.
+- **Session hijacking** is now checked on every request, not only at login, and on every guard.
+- **Refused logins** are undone on the guard they used, and a login that can't be recorded no longer leaves the user signed in.
+- **Malformed request headers** could cause an error that skipped brute-force counting. They are now cleaned before being stored.
+- **Phishing links in alerts:** a crafted User-Agent could put a working link in a real security email or chat alert. Request values in alerts are now neutralised.
+- **SSO tokens** are now strictly single-use, stored as hashes, and valid for 5 minutes by default instead of 24 hours.
+- **Webhook SSRF:** webhook URLs set per user could reach internal addresses. They must now use HTTPS and resolve to public addresses. Redirects are never followed.
+- **Secrets in logs and payloads:** webhook URLs, Telegram bot tokens, session IDs and device tokens are kept out of logs, alert payloads and serialized models.
+- **Secrets at rest:** location verification tokens and device tokens are stored as hashes.
+- **Geolocation:** a slow provider could tie up PHP workers on every login. Lookups now have short timeouts, remember failures and pause during an outage.
+
+### Added
+
+- `sentinel-log:prune` command for all cleanup, with `SENTINEL_LOG_PRUNE_ENABLED` and `SENTINEL_LOG_PRUNE_DAYS`.
+- `sentinel-log.sessions` middleware, added to the `web` group by default.
+- `TwoFactorAuthenticationService`: `attempt()`, `markVerified()`, `isVerified()`, `isLockedOut()` and `secondsUntilUnlocked()`.
+- `SsoAuthenticationService::login()`.
+- Config: `two_factor.max_attempts`, `two_factor.decay_minutes`, `sessions.track_activity`, `sessions.touch_interval`, `sessions.device_binding`, `sessions.binding_action`, `brute_force.ip_threshold`, `brute_force.ipv6_prefix`, `brute_force.allowlist`, `geo_fencing.block_unknown`, `sso.token_ttl_minutes`, `allowed_hosts` for webhook channels, and the geolocation timeout and outage settings.
+- Support for Guzzle 8, which new Laravel 13 apps install.
+
+### Changed
+
+- `brute_force.threshold` now throttles one account from one IP with a 429. Blocking the whole IP is controlled by `brute_force.ip_threshold` (50 by default).
+- The session hijacking alert payload has `session_ref` in place of `session_id`.
+- Attempts refused because of a throttle or IP block no longer add log rows, and repeated geo-fence and 2FA lockout entries are logged once per window.
+- Stored header values are capped at 512 characters.
+
+### Fixed
+
+- The 2FA secret column is now `TEXT`. An encrypted secret did not fit in the old `VARCHAR(255)` column.
+- The 2FA middleware no longer redirects the setup and verify pages to themselves.
+- A mail outage no longer makes logins fail.
+
+### Deprecated
+
+- `sso.token_lifetime` (hours). Use `sso.token_ttl_minutes`.
+
+[1.2.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.1.0...v1.2.0
