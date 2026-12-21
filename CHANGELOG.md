@@ -2,6 +2,12 @@
 
 Notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). For versions before 1.2.0, see the [GitHub releases](https://github.com/Harish120/laravel-sentinellog/releases).
 
+## [Unreleased]
+
+### Added
+
+- 2FA recovery codes: `generateRecoveryCodes()`, `attemptRecoveryCode()`, `remainingRecoveryCodes()` and `deleteRecoveryCodes()` on `TwoFactorAuthenticationService`. Run `php artisan migrate` to create their table.
+
 ## [1.2.0] - 2026-12-16
 
 A security release. **Everyone on 1.1.0 or earlier should upgrade**, and apps that use 2FA also need a small code change. See [UPGRADE.md](UPGRADE.md).
@@ -50,4 +56,5 @@ A security release. **Everyone on 1.1.0 or earlier should upgrade**, and apps th
 
 - `sso.token_lifetime` (hours). Use `sso.token_ttl_minutes`.
 
+[Unreleased]: https://github.com/Harish120/laravel-sentinellog/compare/v1.2.0...main
 [1.2.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.1.0...v1.2.0

@@ -13,7 +13,7 @@
 - **Authentication Logging**: Logs login, logout, and failed attempts.
 - **Device & Geolocation Tracking**: Tracks devices and locations for authentication events.
 - **Notifications**: Alerts for new device logins and failed attempts.
-- **Two-Factor Authentication (2FA)**: TOTP-based 2FA with QR code support.
+- **Two-Factor Authentication (2FA)**: TOTP-based 2FA with QR code support and one-time recovery codes.
 - **Session Management**: Tracks multiple sessions and detects hijacking.
 - **Brute Force Protection**: Rate-limits login attempts and blocks suspicious IPs.
 - **Geo-Fencing**: Restricts logins to specific countries.
@@ -373,6 +373,33 @@ Verify 2FA code:
 > **Upgrading from an earlier version?** Replace `verifyCode()` + `session(['2fa_verified' => true])` with `attempt()`. The old flag still works, but it is now cleared on every login and logout and bound to the user the first time the middleware sees it. That closes a bypass where a 2FA pass on one account carried over to another account logged in later in the same session. Calling `verifyCode()` directly is not rate limited, so switch to `attempt()` to get brute-force protection.
 >
 > If your flow checks the 2FA code **before** calling `Auth::login()` (as Fortify does), call `attempt()` or `markVerified($user)` before logging the user in. A verification bound to the user who then logs in is kept. The old `2fa_verified` flag set before login is not kept, because it can't be told apart from one left over by another account.
+
+### 2FA Recovery Codes
+Recovery codes let users sign in when they lose their phone. Create them when a user turns on 2FA, and show them once:
+```php
+    $codes = $service->generateRecoveryCodes($user); // 8 codes like "K7QD-2MXA-P4RT-ZB6N"
+```
+
+Only hashes are stored, so the codes can't be shown again. Calling this again replaces the old codes.
+
+Accept a recovery code on the 2FA page:
+```php
+    Route::post('/2fa/recovery', function (TwoFactorAuthenticationService $service) {
+        if ($service->attemptRecoveryCode(auth()->user(), (string) request('code'))) {
+            return redirect()->intended('/dashboard');
+        }
+
+        return back()->withErrors(['code' => 'Invalid recovery code']);
+    })->name('two-factor.verify.recovery')->middleware('auth');
+```
+
+- Each code works once. Case, spaces and dashes don't matter.
+- Wrong recovery codes and wrong authenticator codes share one limit (`max_attempts`).
+- Use is written to the audit log as `2fa_recovery_code_used`.
+- `remainingRecoveryCodes($user)` returns how many are left, so you can remind users to create new ones.
+- Call `deleteRecoveryCodes($user)` when a user turns off 2FA or deletes their account.
+
+> Keep the route name starting with your `verify_route` name (`two-factor.verify` here). The 2FA middleware then lets the request through if it covers this route.
 
 ### Failed Login Attempt Notifications
 
