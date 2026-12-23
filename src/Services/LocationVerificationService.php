@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Events\LocationLoginDenied;
+use Harryes\SentinelLog\Support\SecurityEvents;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\LocationVerification;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -127,7 +129,7 @@ class LocationVerificationService
      */
     public function deny(string $token): ?LocationVerification
     {
-        return DB::transaction(function () use ($token) {
+        $record = DB::transaction(function () use ($token) {
             $record = $this->query($token)->lockForUpdate()->first();
 
             if (! $record || ! $record->isPending()) {
@@ -160,6 +162,13 @@ class LocationVerificationService
 
             return $record;
         });
+
+        // After the commit, so a failing listener can't undo the denial.
+        if ($record !== null) {
+            SecurityEvents::dispatch(new LocationLoginDenied($record));
+        }
+
+        return $record;
     }
 
     /**

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Harryes\SentinelLog\Services;
 
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
+use Harryes\SentinelLog\Events\RecoveryCodeUsed;
+use Harryes\SentinelLog\Support\SecurityEvents;
+use Harryes\SentinelLog\Events\TwoFactorLockedOut;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\RecoveryCode;
 use Harryes\SentinelLog\Support\AttemptCounter;
@@ -116,11 +119,17 @@ class TwoFactorAuthenticationService
      */
     public function attemptRecoveryCode(TwoFactorAuthenticatable&Authenticatable $user, string $code): bool
     {
-        return $this->attemptWith(
+        $passed = $this->attemptWith(
             $user,
             fn (): bool => $this->useRecoveryCode($user, $code),
             '2fa_recovery_code_used'
         );
+
+        if ($passed) {
+            SecurityEvents::dispatch(new RecoveryCodeUsed($user, $this->remainingRecoveryCodes($user)));
+        }
+
+        return $passed;
     }
 
     /**
@@ -394,6 +403,7 @@ class TwoFactorAuthenticationService
             $this->secondsUntilUnlocked($user) ?: $this->decayMinutes() * 60
         )) {
             $this->audit($user, '2fa_locked', false);
+            SecurityEvents::dispatch(new TwoFactorLockedOut($user, $this->secondsUntilUnlocked($user)));
         }
     }
 

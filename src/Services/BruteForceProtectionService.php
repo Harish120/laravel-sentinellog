@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Events\AccountThrottled;
+use Harryes\SentinelLog\Events\GeoFenceBlocked;
+use Harryes\SentinelLog\Events\IpBlocked;
+use Harryes\SentinelLog\Support\SecurityEvents;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\BlockedIp;
 use Harryes\SentinelLog\Support\AttemptCounter;
@@ -85,9 +89,10 @@ class BruteForceProtectionService
      * Record a failed attempt and enforce both protection layers.
      *
      * Pass the key from accountKey() so the attempt is also counted against the
-     * targeted account. Without it only the IP-wide counter is used.
+     * targeted account. Without it only the IP-wide counter is used. Pass the
+     * user too, if known, so AccountThrottled can say whose account it was.
      */
-    public function checkBruteForce(?string $accountKey = null): void
+    public function checkBruteForce(?string $accountKey = null, ?Authenticatable $user = null): void
     {
         if (! config('sentinel-log.brute_force.enabled', true)) {
             return;
@@ -107,7 +112,7 @@ class BruteForceProtectionService
         if ($ipAttempts >= $this->ipThreshold()) {
             // updateOrCreate handles the case where an expired block record already
             // exists for this IP — create() would throw a unique constraint violation.
-            BlockedIp::updateOrCreate(
+            $block = BlockedIp::updateOrCreate(
                 ['ip_address' => $this->networkKey($ip)],
                 [
                     'blocked_at' => now(),
@@ -116,10 +121,16 @@ class BruteForceProtectionService
                 ]
             );
             Cache::forget($this->ipCacheKey($ip));
+            SecurityEvents::dispatch(new IpBlocked($this->networkKey($ip), $block));
             abort(403, 'Too many login attempts. Your IP is now blocked.');
         }
 
         if ($accountKey !== null && $accountAttempts >= $this->accountThreshold()) {
+            // Only the attempt that reaches the limit, so a flood fires it once.
+            if ($accountAttempts === $this->accountThreshold()) {
+                SecurityEvents::dispatch(new AccountThrottled($user, $ip, $accountAttempts));
+            }
+
             abort(429, 'Too many login attempts. Please try again later.');
         }
     }
@@ -235,6 +246,8 @@ class BruteForceProtectionService
                     'is_successful'        => false,
                     'event_at'             => now(),
                 ]);
+
+                SecurityEvents::dispatch(new GeoFenceBlocked($user, (string) $this->request->ip(), $location));
             }
 
             abort(403, 'Login not allowed from your location.');

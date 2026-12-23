@@ -6,6 +6,8 @@ namespace Harryes\SentinelLog\Services;
 
 use Carbon\CarbonInterface;
 use Exception;
+use Harryes\SentinelLog\Support\SecurityEvents;
+use Harryes\SentinelLog\Events\SessionHijacked;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\SentinelSession;
 use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
@@ -330,7 +332,7 @@ class SessionTrackingService
         $deviceInfo = $this->fingerprintService->describe($request);
         $location   = $this->geoService->getLocation((string) $request->ip());
 
-        AuthenticationLog::create([
+        $log = AuthenticationLog::create([
             'authenticatable_id'   => $user->getKey(),
             'authenticatable_type' => get_class($user),
             'session_id'           => $trackingId,
@@ -342,6 +344,8 @@ class SessionTrackingService
             'is_successful'        => false,
             'event_at'             => now(),
         ]);
+
+        SecurityEvents::dispatch(new SessionHijacked($user, $log, $reason));
 
         if (config('sentinel-log.notifications.session_hijacking.enabled', true)) {
             $suspicious = new SentinelSession([

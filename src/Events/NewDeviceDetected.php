@@ -1,0 +1,20 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Harryes\SentinelLog\Events;
+
+use Harryes\SentinelLog\Models\AuthenticationLog;
+use Illuminate\Contracts\Auth\Authenticatable;
+
+/**
+ * A user logged in from a browser they haven't used before. Dispatched
+ * whether or not the new-device alert is turned on.
+ */
+class NewDeviceDetected implements SecurityEvent
+{
+    public function __construct(
+        public readonly Authenticatable $user,
+        public readonly AuthenticationLog $log,
+    ) {}
+}
