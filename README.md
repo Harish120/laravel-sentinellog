@@ -511,6 +511,38 @@ To prune expired, unactioned verification records:
     app(LocationVerificationService::class)->pruneExpired();
 ```
 
+## Events
+
+SentinelLog dispatches Laravel events, so your app can react in its own way: post to an incident channel, lock an account, or ask a user to change their password.
+
+| Event | When | Properties |
+|---|---|---|
+| `AccountThrottled` | An account reaches the failed-login limit from one IP (once per window) | `user` (null for unknown accounts), `ip`, `attempts` |
+| `IpBlocked` | An IP is blocked for password spraying | `ip`, `block` |
+| `GeoFenceBlocked` | A request from a blocked country is refused (once per visitor and window) | `user`, `ip`, `location` |
+| `TwoFactorLockedOut` | Too many wrong 2FA codes (once per lockout) | `user`, `secondsUntilUnlocked` |
+| `RecoveryCodeUsed` | A user passes 2FA with a recovery code | `user`, `remaining` |
+| `NewDeviceDetected` | A user logs in from a new browser | `user`, `log` |
+| `SessionHijacked` | A session seems to be used from another browser | `user`, `log`, `reason` |
+| `LocationLoginDenied` | A user clicks "deny this login" in a new-location email | `verification` |
+
+All of them are in the `Harryes\SentinelLog\Events` namespace and implement the `SecurityEvent` interface, so you can listen for that to get every one:
+
+```php
+use Harryes\SentinelLog\Events\RecoveryCodeUsed;
+use Illuminate\Support\Facades\Event;
+
+Event::listen(RecoveryCodeUsed::class, function (RecoveryCodeUsed $event) {
+    if ($event->remaining < 3) {
+        $event->user->notify(new LowOnRecoveryCodes($event->remaining));
+    }
+});
+```
+
+- Events fire whether or not the matching built-in alert is turned on.
+- If a listener throws, the error is reported and the package carries on. A broken listener can't let a refused login through or break a login.
+- Heavy work, like calling another service, belongs in a [queued listener](https://laravel.com/docs/events#queued-event-listeners), because these events fire during the request.
+
 ## Scheduled Maintenance
 
 SentinelLog accumulates records over time, and authentication logs hold personal data (IP addresses, locations, User-Agents). Schedule the prune command once:

@@ -6,6 +6,9 @@ namespace Harryes\SentinelLog\Listeners;
 
 use Exception;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
+use Harryes\SentinelLog\Events\NewDeviceDetected;
+use Harryes\SentinelLog\Support\SecurityEvents;
+use Harryes\SentinelLog\Events\SessionHijacked;
 use Harryes\SentinelLog\Listeners\Concerns\EndsLogin;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Notifications\NewDeviceLogin;
@@ -119,8 +122,8 @@ class LogSuccessfulLogin
         // Assess against historical data BEFORE recording this login.
         // Once the row is inserted the same queries would always find the current
         // login and produce wrong results (new-device / new-location would never fire).
-        $isNewDevice = config('sentinel-log.notifications.new_device.enabled', false)
-            && $this->fingerprintService->isNewDevice($event->user, $deviceToken);
+        $notifyNewDevice = config('sentinel-log.notifications.new_device.enabled', false);
+        $isNewDevice     = $this->fingerprintService->isNewDevice($event->user, $deviceToken);
 
         $isNewLocation = config('sentinel-log.location_verification.enabled', true)
             && $this->locationVerificationService->isNewLocation($event->user, $location);
@@ -171,7 +174,11 @@ class LogSuccessfulLogin
         }
 
         if ($isNewDevice) {
-            $this->alert($event->user, new NewDeviceLogin($log));
+            SecurityEvents::dispatch(new NewDeviceDetected($event->user, $log));
+
+            if ($notifyNewDevice) {
+                $this->alert($event->user, new NewDeviceLogin($log));
+            }
         }
 
         if ($isNewLocation) {
@@ -192,7 +199,7 @@ class LogSuccessfulLogin
                 if (config('sentinel-log.notifications.session_hijacking.enabled', true)) {
                     $this->alert($event->user, new SessionHijackingDetected($hijacking['session'], $hijacking['reason']));
                 }
-                AuthenticationLog::create([
+                $hijackLog = AuthenticationLog::create([
                     'authenticatable_id' => $event->user->getKey(),
                     'authenticatable_type' => get_class($event->user),
                     'session_id' => $sessionId,
@@ -204,6 +211,7 @@ class LogSuccessfulLogin
                     'is_successful' => false,
                     'event_at'      => now(),
                 ]);
+                SecurityEvents::dispatch(new SessionHijacked($event->user, $hijackLog, $hijacking['reason']));
             }
         }
     }
