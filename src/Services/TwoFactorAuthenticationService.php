@@ -6,9 +6,12 @@ namespace Harryes\SentinelLog\Services;
 
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
 use Harryes\SentinelLog\Models\AuthenticationLog;
+use Harryes\SentinelLog\Models\RecoveryCode;
 use Harryes\SentinelLog\Support\AttemptCounter;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use ParagonIE\ConstantTime\Base32;
 
 class TwoFactorAuthenticationService
@@ -99,6 +102,86 @@ class TwoFactorAuthenticationService
      */
     public function attempt(TwoFactorAuthenticatable&Authenticatable $user, string $code): bool
     {
+        return $this->attemptWith(
+            $user,
+            fn (string $secret): bool => $this->verifyCode($secret, $code),
+            '2fa_verified'
+        );
+    }
+
+    /**
+     * Pass the 2FA challenge with a recovery code instead of an authenticator
+     * code. Each code works once. Wrong codes count towards the same limit as
+     * attempt().
+     */
+    public function attemptRecoveryCode(TwoFactorAuthenticatable&Authenticatable $user, string $code): bool
+    {
+        return $this->attemptWith(
+            $user,
+            fn (): bool => $this->useRecoveryCode($user, $code),
+            '2fa_recovery_code_used'
+        );
+    }
+
+    /**
+     * Create a new set of recovery codes, replacing any the user already has.
+     *
+     * Show the returned codes to the user straight away. Only their hashes are
+     * stored, so they can't be shown again.
+     *
+     * @return list<string>
+     */
+    public function generateRecoveryCodes(Authenticatable $user, int $count = 8): array
+    {
+        $codes = [];
+
+        for ($i = 0; $i < max(1, $count); $i++) {
+            // 80 random bits: too many to guess, or to recover from a leaked hash.
+            $codes[] = implode('-', str_split(Base32::encodeUpper(random_bytes(10)), 4));
+        }
+
+        DB::transaction(function () use ($user, $codes): void {
+            $this->deleteRecoveryCodes($user);
+
+            foreach ($codes as $code) {
+                RecoveryCode::create([
+                    'authenticatable_id'   => $user->getAuthIdentifier(),
+                    'authenticatable_type' => get_class($user),
+                    'code_hash'            => $this->hashRecoveryCode($code),
+                ]);
+            }
+        });
+
+        return $codes;
+    }
+
+    /**
+     * How many unused recovery codes the user has left.
+     */
+    public function remainingRecoveryCodes(Authenticatable $user): int
+    {
+        return $this->recoveryCodes($user)->count();
+    }
+
+    /**
+     * Delete the user's recovery codes. Call this when they turn 2FA off.
+     */
+    public function deleteRecoveryCodes(Authenticatable $user): void
+    {
+        $this->recoveryCodes($user)->delete();
+    }
+
+    /**
+     * Run one 2FA check under the shared guess limit, and mark the session as
+     * verified if it passes.
+     *
+     * @param callable(string): bool $check receives the user's 2FA secret
+     */
+    protected function attemptWith(
+        TwoFactorAuthenticatable&Authenticatable $user,
+        callable $check,
+        string $successEvent
+    ): bool {
         $secret = $user->getTwoFactorSecret();
 
         if ($secret === null || $secret === '') {
@@ -117,11 +200,11 @@ class TwoFactorAuthenticationService
             return false;
         }
 
-        if ($this->verifyCode($secret, $code)) {
+        if ($check($secret)) {
             Cache::forget($this->throttleKey($user));
             Cache::forget($this->throttleKey($user) . '_until');
             $this->markVerified($user);
-            $this->audit($user, '2fa_verified', true);
+            $this->audit($user, $successEvent, true);
 
             return true;
         }
@@ -225,6 +308,35 @@ class TwoFactorAuthenticationService
     public function isRequired(TwoFactorAuthenticatable $user): bool
     {
         return config('sentinel-log.two_factor.required', false);
+    }
+
+    /**
+     * Use up a recovery code. The delete is the check: only one request can
+     * delete a row, so parallel requests can't both use the same code.
+     */
+    protected function useRecoveryCode(Authenticatable $user, string $code): bool
+    {
+        return $this->recoveryCodes($user)
+            ->where('code_hash', $this->hashRecoveryCode($code))
+            ->delete() > 0;
+    }
+
+    /**
+     * Hash a code the way it is stored, ignoring case, spaces and dashes.
+     */
+    protected function hashRecoveryCode(string $code): string
+    {
+        return hash('sha256', strtoupper(preg_replace('/[\s-]+/', '', $code) ?? ''));
+    }
+
+    /**
+     * @return Builder<RecoveryCode>
+     */
+    protected function recoveryCodes(Authenticatable $user): Builder
+    {
+        return RecoveryCode::query()
+            ->where('authenticatable_type', get_class($user))
+            ->where('authenticatable_id', $user->getAuthIdentifier());
     }
 
     protected function bindVerification(Authenticatable $user): void
