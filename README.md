@@ -230,6 +230,37 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 - **Hijacking is detected after login, not only at it.** Each session is bound to the long-lived, HttpOnly device cookie it logged in with. If the session cookie turns up in a browser without that device cookie, or with a different one, the request is logged as `hijacking_detected` and the user is alerted (once per session). With `binding_action` set to `logout`, the default, the session is also revoked everywhere, including the real user's copy, so they sign in again with a fresh session. A brand-new browser is not challenged before its device cookie has arrived. The device cookie follows your `session.domain`, `session.path` and `session.same_site` settings, so it is sent wherever the session cookie is.
 - **Several guards in one browser are tracked separately.** Logging out of one guard, or having its login revoked, leaves logins on other guards signed in and protected. A stolen session cookie exposes all of them, so hijacking detection ends them all and alerts each user.
 
+#### Active sessions page
+
+Let users see where they're signed in and sign out other devices:
+
+```php
+use Harryes\SentinelLog\Services\SessionTrackingService;
+
+Route::get('/sessions', fn (SessionTrackingService $sessions) => view('sessions', [
+    'sessions' => $sessions->activeSessions(auth()->user()),
+]))->middleware('auth');
+
+Route::delete('/sessions/{reference}', function (string $reference, SessionTrackingService $sessions) {
+    $sessions->revokeSession(auth()->user(), $reference);
+
+    return back();
+})->middleware(['auth', 'password.confirm']);
+
+Route::delete('/sessions', function (SessionTrackingService $sessions) {
+    $sessions->revokeOtherSessions(auth()->user());
+
+    return back();
+})->middleware(['auth', 'password.confirm']);
+```
+
+Each session has `device` (e.g. "Firefox on MacOS"), `ip_address`, `location`, `last_activity`, `is_current` and `reference`. Use `reference` to identify a session in links and forms: unlike the session ID, it can't be used to take over the session.
+
+- A signed-out session is logged out on its next request, with any session driver. This needs the `TrackSessionActivity` middleware, which runs on the `web` group by default.
+- `revokeSession()` only works on that user's own sessions, and returns `false` otherwise.
+- `revokeOtherSessions()` keeps every login in the current browser.
+- Consider Laravel's `password.confirm` middleware on these routes, as above, so someone at an unlocked computer can't sign the owner out of everything.
+
 ### Brute Force Protection
 ```php
     'brute_force' => [

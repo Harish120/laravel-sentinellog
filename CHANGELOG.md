@@ -7,6 +7,7 @@ Notable changes to this package. The format follows [Keep a Changelog](https://k
 ### Added
 
 - Laravel events for apps to react to: `AccountThrottled`, `IpBlocked`, `GeoFenceBlocked`, `TwoFactorLockedOut`, `RecoveryCodeUsed`, `NewDeviceDetected`, `SessionHijacked` and `LocationLoginDenied`. They all implement the `SecurityEvent` interface. See the README.
+- Active sessions: `activeSessions()`, `revokeSession()` and `revokeOtherSessions()` on `SessionTrackingService`, for a page where users see their signed-in devices and sign out the others.
 - `BruteForceProtectionService::checkBruteForce()` takes the user as an optional second argument.
 
 ## [1.3.0] - 2026-12-23
