@@ -1,0 +1,11 @@
+# Files only needed to develop the package. Composer leaves them out when it
+# installs a release.
+/.env.testing      export-ignore
+/.gitattributes    export-ignore
+/.github           export-ignore
+/.gitignore        export-ignore
+/.styleci.yml      export-ignore
+/phpstan.neon      export-ignore
+/phpunit.xml       export-ignore
+/pint.json         export-ignore
+/tests             export-ignore
