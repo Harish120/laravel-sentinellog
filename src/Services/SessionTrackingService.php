@@ -12,7 +12,9 @@ use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\SentinelSession;
 use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Harryes\SentinelLog\Support\SessionReference;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -249,6 +251,63 @@ class SessionTrackingService
     public function isRevoked(string $trackingId): bool
     {
         return Cache::has($this->revocationKey($trackingId));
+    }
+
+    /**
+     * The user's signed-in sessions, the current one first, then the most
+     * recently active. For an "active sessions" page. Each has `reference`,
+     * `device` and `is_current` for display; the session ID stays hidden.
+     *
+     * @return Collection<int, SentinelSession>
+     */
+    public function activeSessions(Authenticatable $user): Collection
+    {
+        $mine = array_values($this->trackedLogins());
+
+        return $this->queryFor($user)
+            ->where('last_activity', '>=', $this->staleBefore())
+            ->orderByDesc('last_activity')
+            ->get()
+            ->each(fn (SentinelSession $session) => $session
+                ->markCurrent(in_array($session->session_id, $mine, true))
+                ->append(['reference', 'device', 'is_current']))
+            ->sortByDesc(fn (SentinelSession $session) => $session->is_current)
+            ->values();
+    }
+
+    /**
+     * Sign out one of the user's sessions, given its `reference` from
+     * activeSessions(). It is logged out on its next request. Returns false
+     * when the reference doesn't match any of this user's sessions.
+     */
+    public function revokeSession(Authenticatable $user, string $reference): bool
+    {
+        $session = $this->queryFor($user)
+            ->pluck('session_id')
+            ->first(fn (string $id) => hash_equals((string) SessionReference::for($id), $reference));
+
+        if ($session === null) {
+            return false;
+        }
+
+        $this->revoke($session);
+
+        return true;
+    }
+
+    /**
+     * Sign out every session of the user except the ones in this browser.
+     * Returns how many were signed out.
+     */
+    public function revokeOtherSessions(Authenticatable $user): int
+    {
+        $others = $this->queryFor($user)
+            ->whereNotIn('session_id', array_values($this->trackedLogins()))
+            ->pluck('session_id');
+
+        $others->each(fn (string $id) => $this->revoke($id));
+
+        return $others->count();
     }
 
     /**
