@@ -1,5 +1,9 @@
 # Upgrade Guide
 
+## To 1.3.0 from 1.2.0
+
+Run `php artisan migrate`. It adds the table for 2FA recovery codes. Nothing else changes, and the codes are only used if you call the new methods (see the README).
+
 ## To 1.2.0 from 1.1.0 or earlier
 
 ### Every app
