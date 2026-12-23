@@ -1,5 +1,11 @@
 # Upgrade Guide
 
+## To 1.4.0 from 1.3.0
+
+No changes are needed. There are no migrations or config changes.
+
+The check for a new device now runs on every login, even with the new-device alert turned off, so the `NewDeviceDetected` event can fire. That adds one database query per login.
+
 ## To 1.3.0 from 1.2.0
 
 Run `php artisan migrate`. It adds the table for 2FA recovery codes. Nothing else changes, and the codes are only used if you call the new methods (see the README).
