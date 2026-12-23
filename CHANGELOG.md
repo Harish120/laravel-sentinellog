@@ -2,6 +2,16 @@
 
 Notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). For versions before 1.2.0, see the [GitHub releases](https://github.com/Harish120/laravel-sentinellog/releases).
 
+## [1.4.1] - 2026-12-23
+
+### Fixed
+
+- **Signing in on a second device is no longer reported as session hijacking.** At login the package compared the new session with the user's other recent sessions, and any difference in device or location sent the "session hijacking detected" alert, logged `hijacking_detected` and fired `SessionHijacked`. Being signed in on a laptop and a phone at once is normal, so this was a false alarm. Stolen session cookies are still caught on every request by device binding, and new devices still fire `NewDeviceDetected` and the new-device alert.
+
+### Deprecated
+
+- `SessionTrackingService::detectHijacking()`. The package no longer calls it. It will be removed in 2.0.
+
 ## [1.4.0] - 2026-12-23
 
 ### Added

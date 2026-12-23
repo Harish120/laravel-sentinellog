@@ -448,7 +448,13 @@ class SessionTrackingService
     }
 
     /**
-     * Check for potential session hijacking.
+     * Compare a session with the user's other recent sessions and report a
+     * mismatch in location or device.
+     *
+     * @deprecated 1.4.1 The package no longer calls this. It flagged every
+     *             sign-in on a second device as hijacking. Stolen session
+     *             cookies are caught by device binding (TrackSessionActivity),
+     *             and new devices fire NewDeviceDetected. Will be removed in 2.0.
      *
      * @return array<string, mixed>|null
      */

@@ -1,5 +1,11 @@
 # Upgrade Guide
 
+## To 1.4.1 from 1.4.0
+
+No changes are needed. Users signed in on more than one device stop getting false "session hijacking detected" alerts, and `SessionHijacked` now fires only when a session cookie is used from another browser.
+
+If your own code calls `SessionTrackingService::detectHijacking()`, it still works but is deprecated. It will be removed in 2.0.
+
 ## To 1.4.0 from 1.3.0
 
 No changes are needed. There are no migrations or config changes.

@@ -118,7 +118,7 @@ it('does not leave an SSO login signed in when it could not be recorded', functi
         ->and(SentinelSession::count())->toBe(0);
 });
 
-it('checks concurrent sessions for logins on any guard', function (string $guard) {
+it('does not flag a login next to another device\'s session on any guard', function (string $guard) {
     $user = makeUser(['email' => 'admin@example.com']);
     SentinelSession::create([
         'authenticatable_id' => $user->id, 'authenticatable_type' => $user::class, 'session_id' => 'elsewhere',
@@ -127,6 +127,9 @@ it('checks concurrent sessions for logins on any guard', function (string $guard
 
     $this->post("/guard-login/{$guard}", ['email' => 'admin@example.com', 'password' => 'password'])->assertOk();
 
-    expect(AuthenticationLog::where('event_name', 'hijacking_detected')->count())->toBe(1);
-    Notification::assertSentTo($user, SessionHijackingDetected::class);
+    // Being signed in on two devices is normal. Stolen cookies are caught by
+    // device binding on later requests, not by comparing sessions at login.
+    expect(AuthenticationLog::where('event_name', 'hijacking_detected')->count())->toBe(0)
+        ->and(SentinelSession::where('authenticatable_id', $user->id)->count())->toBe(2);
+    Notification::assertNotSentTo($user, SessionHijackingDetected::class);
 })->with(['web', 'admin']);

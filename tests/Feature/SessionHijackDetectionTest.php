@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Harryes\SentinelLog\Events\SessionHijacked;
 use Harryes\SentinelLog\Middleware\TrackSessionActivity;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\SentinelSession;
@@ -12,6 +13,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -80,6 +82,33 @@ it('keeps the real browser signed in', function () {
         ->and(hijackLogs())->toBe(0);
 
     Notification::assertNotSentTo($user, SessionHijackingDetected::class);
+});
+
+it('does not treat signing in on a second device as hijacking', function () {
+    Event::fake([SessionHijacked::class]);
+    $user = makeUser();
+
+    // Already signed in on a laptop in another city, active a minute ago.
+    SentinelSession::create([
+        'authenticatable_id'   => $user->id,
+        'authenticatable_type' => $user::class,
+        'session_id'           => 'laptop-session',
+        'ip_address'           => '203.0.113.20',
+        'device_info'          => ['hash' => 'laptop-device'],
+        'location'             => ['lat' => 48.85, 'lon' => 2.35, 'city' => 'Paris'],
+        'last_activity'        => now()->subMinute(),
+    ]);
+
+    // Now signs in on a phone.
+    $phone = Str::random(64);
+    loginFromDevice($user, $phone);
+
+    expect(hijackLogs())->toBe(0)
+        ->and(SentinelSession::where('authenticatable_id', $user->id)->count())->toBe(2)
+        ->and(requestAs($phone))->toBe('ok');
+
+    Notification::assertNotSentTo($user, SessionHijackingDetected::class);
+    Event::assertNotDispatched(SessionHijacked::class);
 });
 
 it('logs out a stolen session cookie replayed without the device cookie', function () {

@@ -8,12 +8,10 @@ use Exception;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
 use Harryes\SentinelLog\Events\NewDeviceDetected;
 use Harryes\SentinelLog\Support\SecurityEvents;
-use Harryes\SentinelLog\Events\SessionHijacked;
 use Harryes\SentinelLog\Listeners\Concerns\EndsLogin;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Notifications\NewDeviceLogin;
 use Harryes\SentinelLog\Notifications\NewLocationLogin;
-use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
 use Harryes\SentinelLog\Services\BruteForceProtectionService;
 use Harryes\SentinelLog\Services\DeviceFingerprintService;
 use Harryes\SentinelLog\Services\GeolocationService;
@@ -191,28 +189,6 @@ class LogSuccessfulLogin
                 sessionId: $sessionId,
             );
             $this->alert($event->user, new NewLocationLogin($verification));
-        }
-
-        if ($session !== null) {
-            $hijacking = $this->sessionService->detectHijacking($session);
-            if ($hijacking) {
-                if (config('sentinel-log.notifications.session_hijacking.enabled', true)) {
-                    $this->alert($event->user, new SessionHijackingDetected($hijacking['session'], $hijacking['reason']));
-                }
-                $hijackLog = AuthenticationLog::create([
-                    'authenticatable_id' => $event->user->getKey(),
-                    'authenticatable_type' => get_class($event->user),
-                    'session_id' => $sessionId,
-                    'event_name'    => 'hijacking_detected',
-                    'ip_address'    => request()->ip(),
-                    'user_agent'    => request()->userAgent(),
-                    'device_info'   => $deviceInfo,
-                    'location'      => $location,
-                    'is_successful' => false,
-                    'event_at'      => now(),
-                ]);
-                SecurityEvents::dispatch(new SessionHijacked($event->user, $hijackLog, $hijacking['reason']));
-            }
         }
     }
 }
