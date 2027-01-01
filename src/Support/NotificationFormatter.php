@@ -50,6 +50,19 @@ final class NotificationFormatter
     }
 
     /**
+     * A time as shown in alerts, with its timezone (e.g. "Fri, 01 Jan 2027
+     * 10:53:54 UTC"), so readers know whose clock it is.
+     */
+    public static function time(\DateTimeInterface|string|null $at): string
+    {
+        if ($at === null || $at === '') {
+            return 'Unknown';
+        }
+
+        return \Illuminate\Support\Carbon::parse($at)->format('D, d M Y H:i:s T');
+    }
+
+    /**
      * Plain text for channels without markup (e.g. Telegram without parse_mode).
      * Strips control and invisible characters (including bidi overrides that
      * can disguise text), collapses whitespace so a value cannot start a new

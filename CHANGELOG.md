@@ -20,11 +20,21 @@ A security release from an OWASP-based audit. Run `php artisan migrate` and read
 - "Verify" and "deny this login" links in new-location emails now last 24 hours (`location_verification.token_ttl`, was 30 minutes), so a user who reads the email later can still deny the login.
 - "Deny this login" no longer tries to delete the session from the session store by its ID. It signs the session out through `TrackSessionActivity` on its next request, as it already did for the file and cookie drivers.
 - With `enabled` off, nothing is written to the authentication log, including geo-fence blocks and location verify/deny entries, which were written before. Suspected session hijacking is still logged.
+- Authenticator apps show your app's name (`app.name`) for new 2FA setups instead of "SentinelLog". `getQrCodeUrl()` also encodes spaces so apps don't show them as `+`.
+- Times in alerts include the timezone, e.g. `Fri, 01 Jan 2027 10:53:54 UTC`.
+- `sentinel-log:prune` deletes old log entries in batches of 1,000, and a migration adds indexes on `event_at` and `last_activity`, so pruning a large log doesn't scan the whole table or hold a long lock.
+
+### Fixed
+
+- `php artisan migrate` no longer fails in apps that use Laravel Fortify (Jetstream and the starter kits too): the package leaves the `two_factor_secret` column to Fortify's migration when Fortify is installed.
+- A failed login no longer checks the blocked-IP table twice.
 
 ### Added
 
 - `AccountThrottled` has a new `acrossIps` property.
 - `SessionReference::trackingId()`, to compute the stored form of a session ID.
+- Set `SENTINEL_LOG_GEO_PROVIDER_URL` to empty to turn IP geolocation off, so no IP is sent to a third party.
+- README: a complete User model setup, a 2FA setup that only turns 2FA on after the user confirms a code, notes for Fortify and Jetstream apps, and what geolocation sends where.
 - README: keeping the authentication log trustworthy.
 - "Your password was changed" alert (`notifications.password_changed`), on every notification channel.
 - `PasswordChanged` event and `password_changed` audit log entry.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Support\NotificationFormatter;
 use Harryes\SentinelLog\Support\AuditLog;
 use Carbon\CarbonInterface;
 use Exception;
@@ -248,6 +249,22 @@ class SessionTrackingService
     }
 
     /**
+     * Whether a stored fingerprint was made from the user's current password
+     * with a key in `app.previous_keys`. Rotating the app key the way Laravel
+     * recommends must not look like every user changed their password.
+     */
+    public function fingerprintFromPreviousKey(Authenticatable $user, string $stored): bool
+    {
+        foreach ((array) config('app.previous_keys', []) as $key) {
+            if (is_string($key) && $key !== '' && hash_equals(hash_hmac('sha256', (string) $user->getAuthPassword(), $key), $stored)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The password fingerprint this session holds for a guard, or null for a
      * session that signed in before fingerprints were kept.
      */
@@ -309,7 +326,7 @@ class SessionTrackingService
                 Notification::send($user, new PasswordChangedAlert(
                     $this->request->ip(),
                     $this->fingerprintService->describe($this->request),
-                    now()->toDateTimeString(),
+                    NotificationFormatter::time(now()),
                     $signOut,
                 ));
             } catch (Throwable $e) {

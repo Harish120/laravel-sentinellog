@@ -14,21 +14,22 @@ Without it, that usually means one package for the login log, another for alerts
 
 **It notices**
 - **Login history**: every sign-in, sign-out and failed attempt, with the device and location.
-- **Alerts**: new device, new location, repeated failures and stolen sessions, by mail, Slack, Discord, Microsoft Teams, Telegram or your own webhook.
+- **Alerts**: new device, new location, repeated failures, password changes and stolen sessions, by mail, Slack, Discord, Microsoft Teams, Telegram or your own webhook.
 - **New location verification**: a sign-in from a new place emails the user a "this wasn't me" link that ends that session.
 
 **It stops attacks**
 - **Brute force protection**: throttles wrong passwords per account + IP, so colleagues on the same network aren't locked out. Also catches guessing spread over many IPs without letting attackers lock the owner out.
-- **IP blocking**: blocks an IP that fails against many accounts (password spraying).
+- **IP blocking**: blocks an IP that fails against many accounts (password spraying), for 15 minutes at first and longer each time it comes back.
 - **Geo-fencing**: allows sign-ins only from the countries you list.
 
 **It protects the session after sign-in**
 - **Active sessions**: users sign out one device or all the others, which also ends "remember me" there.
+- **Sign-out on password change**: changing or resetting a password signs out every other device, "remember me" included, and emails the user.
 - **Session limits**: caps how many devices a user can be signed in on.
 - **Stolen-cookie detection**: catches a session cookie used from another device on its next request and ends the session.
 
 **It adds 2FA if you need it** (optional; keep Fortify or Jetstream if you use them)
-- **TOTP 2FA** with QR codes, one-time recovery codes and lockout after repeated wrong codes.
+- **TOTP 2FA** for any authenticator app, with one-time recovery codes and lockout after repeated wrong codes.
 - **Trusted devices**: "don't ask again on this browser for 30 days."
 
 **It fits your app**
@@ -127,27 +128,48 @@ This copies the Blade templates to `resources/views/sentinel-log/location/`.
   php artisan migrate
 ```
 
-4. **Add Trait to User Model**
+4. **Set up the User Model**
+
+Logging, brute force protection, sessions and alerts work without changing the model. Add the trait to give users an `authenticationLogs()` relation, and the contracts for the features you use:
+
 ```php
+    use DateTimeInterface;
+    use Harryes\SentinelLog\Contracts\NotifiableWithFailedAttempt;
+    use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
     use Harryes\SentinelLog\Traits\NotifiesAuthenticationEvents;
-    
-    class User extends Authenticatable
+
+    class User extends Authenticatable implements
+        NotifiableWithFailedAttempt, // alerts after repeated failed logins
+        TwoFactorAuthenticatable     // SentinelLog's 2FA; leave out if you don't use it
     {
-        use NotifiesAuthenticationEvents;
-    
-        protected $fillable = ['two_factor_secret', 'two_factor_enabled_at'];
+        use Notifiable, NotifiesAuthenticationEvents;
+
         protected $casts = [
             'two_factor_enabled_at' => 'datetime',
             'two_factor_secret'     => 'encrypted', // encrypts the TOTP secret at rest
         ];
+
+        public function getTwoFactorSecret(): ?string
+        {
+            return $this->two_factor_secret;
+        }
+
+        public function getTwoFactorEnabledAt(): ?DateTimeInterface
+        {
+            return $this->two_factor_enabled_at;
+        }
     }
 ```
+
+Keep the 2FA columns out of `$fillable`: the package never mass-assigns them, and it stops a form from setting someone's 2FA secret. Save them with `forceFill()`, as in [2FA Setup](#2fa-setup).
+
+> **Using Laravel Fortify, Jetstream or a starter kit with 2FA?** Keep using their 2FA and leave out `TwoFactorAuthenticatable`; everything else in SentinelLog works alongside it. SentinelLog's migration leaves the `two_factor_secret` column to Fortify when Fortify is installed. If you install Fortify **after** SentinelLog's migrations have run, Fortify's migration fails with "duplicate column name: two_factor_secret": delete the `two_factor_secret` lines from Fortify's published migration, since the column is already there.
 
 > **Security:** Use the `encrypted` cast. It encrypts the 2FA secret with your `APP_KEY`, so a database dump does not expose TOTP secrets. An encrypted secret is 256 characters, so the package's migration creates a `TEXT` column. Installs that ran an earlier version had `VARCHAR(255)`, which rejects or truncates encrypted secrets; run `php artisan migrate` to widen it. If you already have plaintext secrets, adding the cast makes them unreadable (Laravel throws a `DecryptException`). Re-encrypt them once, before you deploy the cast, for example: `User::whereNotNull('two_factor_secret')->each(fn ($u) => DB::table('users')->where('id', $u->id)->update(['two_factor_secret' => encrypt($u->getRawOriginal('two_factor_secret'), false)]));`
 
 ## Upgrading
 
-Upgrading from 1.1.0 or earlier? Read the [upgrade guide](UPGRADE.md): 1.2.0 is a security release, and apps that use 2FA or SSO need small changes. The [changelog](CHANGELOG.md) lists what changed.
+Read the [upgrade guide](UPGRADE.md) before updating, and run `php artisan migrate` after. 1.6.0 and 1.2.0 are security releases that change some defaults. The [changelog](CHANGELOG.md) lists what changed.
 
 ## Configuration
 
@@ -393,6 +415,8 @@ Lookups happen synchronously during login, so they're kept short and fail fast:
 
 Whenever a location can't be determined, the country is `Unknown`.
 
+> **Privacy:** each new public IP that signs in, or fails to, is sent to the provider (ipwho.is by default) and cached for an hour. Mention this in your privacy policy, point `geo_provider_url` at a provider you trust, or set `SENTINEL_LOG_GEO_PROVIDER_URL=` (empty) to turn lookups off. With lookups off every location is `Unknown`: new-location checks don't run, and geo-fencing with `block_unknown` on would refuse everyone, so turn geo-fencing off too.
+
 > For high-traffic apps, consider a provider with a paid quota, or a self-hosted one. The free ipwho.is tier has usage limits, and an attacker sending failed logins from many IPs consumes lookups.
 
 ### Geo-Fencing
@@ -460,12 +484,18 @@ Generate a 2FA secret and QR code:
 ```php
     use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
     
-    $service = new TwoFactorAuthenticationService();
-    $user->update([
-        'two_factor_secret' => $service->generateSecret(),
-        'two_factor_enabled_at' => now(),
-    ]);
+    // 1. Create a secret and show it as a QR code. 2FA isn't on yet.
+    $service = app(TwoFactorAuthenticationService::class);
+    $user->forceFill(['two_factor_secret' => $service->generateSecret()])->save();
     $qrCodeUrl = $service->getQrCodeUrl($user->two_factor_secret, $user->email);
+    // An otpauth:// link named after your app (config('app.name')). Render it
+    // as a QR code, e.g. with bacon/bacon-qr-code, for the user to scan.
+
+    // 2. Turn it on only once the user has typed a code from their app, so a
+    //    bad scan can't lock them out of their account.
+    if ($service->verifyCode($user->two_factor_secret, (string) request('code'))) {
+        $user->forceFill(['two_factor_enabled_at' => now()])->save();
+    }
 ```
 
 Protect routes with 2FA middleware:

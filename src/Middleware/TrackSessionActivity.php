@@ -112,10 +112,13 @@ class TrackSessionActivity
             $current = $this->sessions->passwordFingerprint($user);
             $stored  = $this->sessions->rememberedPassword($guard);
 
-            if ($stored === null) {
-                // Signed in before this check existed: start from now.
+            $changed = $stored !== null && ! hash_equals($stored, $current);
+
+            // Signed in before this check existed, or the password is the same
+            // but the app key was rotated: start from now, under the current key.
+            if ($stored === null || ($changed && $this->sessions->fingerprintFromPreviousKey($user, $stored))) {
                 $this->sessions->rememberPassword($user, $guard);
-            } elseif (! hash_equals($stored, $current)) {
+            } elseif ($changed) {
                 if (config('sentinel-log.sessions.end_on_password_change', true)) {
                     $outdated[$guard] = $trackingId;
 

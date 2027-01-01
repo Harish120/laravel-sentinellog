@@ -85,8 +85,17 @@ class AuthenticationLog extends Model
      */
     public static function pruneOlderThan(?int $days = null): int
     {
-        $days = $days ?? (int) config('sentinel-log.prune.days', 30);
+        $days   = $days ?? (int) config('sentinel-log.prune.days', 30);
+        $cutoff = now()->subDays($days);
+        $total  = 0;
 
-        return static::where('event_at', '<', now()->subDays($days))->delete();
+        // In batches, so a large backlog doesn't hold one long lock on the
+        // table while logins keep writing to it.
+        do {
+            $ids = static::where('event_at', '<', $cutoff)->orderBy('id')->limit(1000)->pluck('id');
+            $total += $ids->isEmpty() ? 0 : static::whereIn('id', $ids)->delete();
+        } while ($ids->count() === 1000);
+
+        return $total;
     }
 }
