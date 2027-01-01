@@ -2,7 +2,9 @@
 
 Notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). For versions before 1.2.0, see the [GitHub releases](https://github.com/Harish120/laravel-sentinellog/releases).
 
-## [Unreleased]
+## [1.6.0] - 2027-01-01
+
+A security release from an OWASP-based audit. Run `php artisan migrate` and read the [upgrade guide](UPGRADE.md#to-160-from-15x): a password change now signs out other devices and sends an email, IP blocks start shorter, and the logging switches no longer turn protections off.
 
 ### Security
 
@@ -121,6 +123,9 @@ A security release. **Everyone on 1.1.0 or earlier should upgrade**, and apps th
 
 - `sso.token_lifetime` (hours). Use `sso.token_ttl_minutes`.
 
+[1.6.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.4.1...v1.5.0
+[1.4.1]: https://github.com/Harish120/laravel-sentinellog/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Harish120/laravel-sentinellog/compare/v1.1.0...v1.2.0
