@@ -6,6 +6,8 @@ Run `php artisan migrate`. It replaces the session IDs stored in the authenticat
 
 The same `migrate` adds two indexes used by `sentinel-log:prune`.
 
+There's no session limit by default any more (`sessions.max_active` was 5). If you published the config, it keeps the number you have. To keep a limit with the new default config, set `SENTINEL_LOG_MAX_SESSIONS=5`.
+
 `getQrCodeUrl()` now names your app (`app.name`) instead of "SentinelLog" when you don't pass an issuer. Users who already set up 2FA keep the old name in their authenticator app, and their codes keep working. Pass `'SentinelLog'` as the third argument to keep the old name for new setups.
 
 If your own code compares the package's `session_id` columns with Laravel's session ID (for example by joining the `sessions` table), compare with `SessionReference::trackingId($sessionId)` instead. The hash uses your app key, so after rotating the key, new entries no longer match old ones for the same session.

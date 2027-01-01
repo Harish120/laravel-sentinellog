@@ -25,7 +25,7 @@ Without it, that usually means one package for the login log, another for alerts
 **It protects the session after sign-in**
 - **Active sessions**: users sign out one device or all the others, which also ends "remember me" there.
 - **Sign-out on password change**: changing or resetting a password signs out every other device, "remember me" included, and emails the user.
-- **Session limits**: caps how many devices a user can be signed in on.
+- **Session limits** (optional): caps how many devices a user can be signed in on.
 - **Stolen-cookie detection**: catches a session cookie used from another device on its next request and ends the session.
 
 **It adds 2FA if you need it** (optional; keep Fortify or Jetstream if you use them)
@@ -301,7 +301,7 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 ```php
     'sessions' => [
         'enabled'        => true,
-        'max_active'     => 5,    // concurrent sessions per user
+        'max_active'     => null, // most devices per user; null for no limit
         'track_activity' => true, // add the TrackSessionActivity middleware to the `web` group
         'touch_interval' => 60,   // seconds between last_activity writes per session
         'device_binding' => true,     // detect stolen session cookies on every request
@@ -310,6 +310,7 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
     ],
 ```
 
+- There is no session limit by default. Set `max_active` (or `SENTINEL_LOG_MAX_SESSIONS`) to cap how many devices a user can be signed in on. A sign-in over the cap is refused with a 403 until one of their sessions ends, so pick a number that covers a laptop, a phone, a work computer and a private window or two, and tell users why they were refused.
 - Only sessions active within your `session.lifetime` count toward `max_active`. A browser that was closed without logging out stops holding a slot once its session expires.
 - Each login is tracked under a keyed hash of the session ID it had at login time, and that hash is kept in the session data. Logout and revocation therefore still find the right record after your login controller calls `$request->session()->regenerate()`, as Breeze, Fortify and Jetstream all do.
 - The `TrackSessionActivity` middleware refreshes `last_activity` and logs out sessions that have been revoked, for example through "deny this login". If you set `track_activity` to `false`, apply the `sentinel-log.sessions` middleware alias to your authenticated routes yourself, or revocation will not take effect.
@@ -467,6 +468,7 @@ Add these to `.env`:
     SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED=true
     SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES=15
     SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD=20
+    SENTINEL_LOG_MAX_SESSIONS=
     SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=true
     SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED=true
     SENTINEL_LOG_SLACK_WEBHOOK_URL=

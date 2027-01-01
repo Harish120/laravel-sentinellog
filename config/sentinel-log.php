@@ -67,9 +67,11 @@ return [
     ],
     'sessions' => [
         'enabled' => env('SENTINEL_LOG_SESSIONS_ENABLED', true),
-        // Concurrent sessions per user. Only sessions active within your
-        // session.lifetime count, so expired ones never hold a slot.
-        'max_active' => 5,
+        // The most devices a user can be signed in on at once; null for no
+        // limit. A sign-in over the limit is refused (HTTP 403) until a
+        // session ends or the user signs out elsewhere. Only sessions active
+        // within your session.lifetime count, so expired ones never hold a slot.
+        'max_active' => env('SENTINEL_LOG_MAX_SESSIONS'),
         // Adds the TrackSessionActivity middleware to the `web` group. It
         // refreshes last_activity and enforces revocation ("deny this login").
         // If you disable this, apply the 'sentinel-log.sessions' middleware alias
