@@ -203,3 +203,24 @@ it('refuses a retention period below one day', function () {
 
     expect(AuthenticationLog::count())->toBe(2);
 });
+
+it('refuses a mistyped retention period instead of falling back to the default', function (string $days) {
+    // "--days=9O" (letter O) used to run with the configured 30 days and
+    // delete logs the admin meant to keep.
+    seedPrunableRecords();
+
+    $this->artisan('sentinel-log:prune', ['--days' => $days])
+        ->expectsOutputToContain('--days must be a whole number of days')
+        ->assertFailed();
+
+    expect(AuthenticationLog::count())->toBe(2)
+        ->and(BlockedIp::count())->toBe(1);
+})->with(['abc', '9O', '1.5', '', ' ']);
+
+it('accepts a retention period with surrounding spaces', function () {
+    seedPrunableRecords();
+
+    $this->artisan('sentinel-log:prune', ['--days' => ' 3 '])->assertSuccessful();
+
+    expect(AuthenticationLog::count())->toBe(0);
+});

@@ -14,6 +14,7 @@ A security release from an OWASP-based audit. Run `php artisan migrate` and read
 - **Turning logging off no longer turns protections off.** With `enabled`, `events.failed` or `events.login` off, failed logins weren't counted, so brute force protection and IP blocks stopped, and logins skipped the IP block, account lock, session tracking and limit, and geo-fence checks. Someone who turned off logging, for example to cut down on stored personal data, lost those protections without knowing. The switches now only decide what is written.
 - **Session IDs are no longer stored.** The authentication log, `sentinel_sessions`, `location_verifications` and the session data held raw session IDs, so anyone who could read the database or a backup could take over a session that was still open. They now hold an HMAC of the ID, keyed with the app key. A migration converts existing rows.
 - **Outdated remember-me cookies are refused on Laravel 10–12.** Those versions don't check the password in the remember-me cookie, so a cookie from before a password change still signed the user in. Laravel 13 already refuses them.
+- **Guesses sent in parallel are always counted, also on SQLite.** With the database cache store, parallel requests can find the database locked (SQLite, the default database of new Laravel apps) or hit a deadlock (MySQL, PostgreSQL). The count then failed with a server error, but the password had already been checked, so the guess was answered without being counted. In a test with 40 parallel guesses on SQLite, 21 went uncounted. The count is now tried again, and all 40 are counted.
 
 ### Changed
 
@@ -31,6 +32,9 @@ A security release from an OWASP-based audit. Run `php artisan migrate` and read
 - Laravel's `Auth::logoutOtherDevices()` (Jetstream's "Log Out Other Browser Sessions") re-hashes the same password. It was about to be reported as a password change, with an alert; it now signs out the other devices quietly.
 - `php artisan migrate` no longer fails in apps that use Laravel Fortify (Jetstream and the starter kits too): the package leaves the `two_factor_secret` column to Fortify's migration when Fortify is installed.
 - A failed login no longer checks the blocked-IP table twice.
+- **A 2FA user whose secret can't be decrypted can still sign in with a recovery code.** After an `APP_KEY` change without the old key in `APP_PREVIOUS_KEYS`, the secret (stored with the `encrypted` cast) can't be read. Their sign-in failed with a server error, so the recovery-code step was never reached. Now 2FA stays required, authenticator codes are refused, recovery codes work, and a warning in the log names the cause.
+- `sentinel-log:prune --days=abc` (or `9O`, `1.5`) no longer falls back to `prune.days` and deletes with it. It stops with an error, like `--days=0`.
+- The new-location email says "Both links expire in 24 hours" instead of "1440 minutes", and signs off with the app name like the other alerts instead of "The Security Team".
 
 ### Added
 

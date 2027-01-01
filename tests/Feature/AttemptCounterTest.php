@@ -39,3 +39,58 @@ it('gives the counter an expiry again if it ran out between the two steps', func
 
     expect(AttemptCounter::hit('counter', 60))->toBe(1);
 });
+
+function lockedDatabase(): Illuminate\Database\QueryException
+{
+    return new Illuminate\Database\QueryException(
+        'sqlite',
+        'update "cache" set "value" = ?',
+        [],
+        new PDOException('SQLSTATE[HY000]: General error: 5 database is locked'),
+    );
+}
+
+it('tries again when the cache database is busy, so a guess is never left uncounted', function () {
+    // SQLite (the default database in new Laravel apps) refuses a write
+    // while another request holds the lock. An attacker sending guesses in
+    // parallel causes exactly that. Giving up would answer the guess
+    // without counting it.
+    $calls = 0;
+    Cache::shouldReceive('add')->twice()->andReturn(false);
+    Cache::shouldReceive('increment')->twice()->andReturnUsing(function () use (&$calls) {
+        if (++$calls === 1) {
+            throw lockedDatabase();
+        }
+
+        return 4;
+    });
+
+    expect(AttemptCounter::hit('counter', 60))->toBe(4);
+});
+
+it('tries again when creating the counter hits a busy database', function () {
+    $calls = 0;
+    Cache::shouldReceive('add')->twice()->andReturnUsing(function () use (&$calls) {
+        if (++$calls === 1) {
+            throw lockedDatabase();
+        }
+
+        return true;
+    });
+    Cache::shouldReceive('increment')->never();
+
+    expect(AttemptCounter::hit('counter', 60))->toBe(1);
+});
+
+it('gives up after a few tries and lets the error through', function () {
+    Cache::shouldReceive('add')->times(5)->andThrow(lockedDatabase());
+
+    AttemptCounter::hit('counter', 60);
+})->throws(Illuminate\Database\QueryException::class, 'database is locked');
+
+it('does not retry errors that are not about locking', function () {
+    $broken = new Illuminate\Database\QueryException('sqlite', 'select', [], new PDOException('no such table: cache'));
+    Cache::shouldReceive('add')->once()->andThrow($broken);
+
+    AttemptCounter::hit('counter', 60);
+})->throws(Illuminate\Database\QueryException::class, 'no such table');

@@ -12,6 +12,7 @@ use Harryes\SentinelLog\Events\TwoFactorLockedOut;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\RecoveryCode;
 use Harryes\SentinelLog\Support\AttemptCounter;
+use Harryes\SentinelLog\Support\TwoFactorSecret;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -108,7 +109,8 @@ class TwoFactorAuthenticationService
     {
         return $this->attemptWith(
             $user,
-            fn (string $secret): bool => $this->verifyCode($secret, $code),
+            // An unreadable secret arrives as '' and can't match any code.
+            fn (string $secret): bool => $secret !== '' && $this->verifyCode($secret, $code),
             '2fa_verified'
         );
     }
@@ -185,18 +187,22 @@ class TwoFactorAuthenticationService
      * Run one 2FA check under the shared guess limit, and mark the session as
      * verified if it passes.
      *
-     * @param callable(string): bool $check receives the user's 2FA secret
+     * @param callable(string): bool $check receives the user's 2FA secret, or
+     *                                     '' when it is stored but can't be decrypted
      */
     protected function attemptWith(
         TwoFactorAuthenticatable&Authenticatable $user,
         callable $check,
         string $successEvent
     ): bool {
-        $secret = $user->getTwoFactorSecret();
+        $secret = TwoFactorSecret::of($user);
 
         if ($secret === null || $secret === '') {
             return false;
         }
+
+        // Still 2FA, with a secret nobody can read: recovery codes must work.
+        $secret = $secret === TwoFactorSecret::UNREADABLE ? '' : $secret;
 
         // Count the guess before checking it. Counting afterwards let every
         // request already in flight have its code checked, so sending guesses in
@@ -309,12 +315,14 @@ class TwoFactorAuthenticationService
     }
 
     /**
-     * Check if two-factor authentication is properly set up.
+     * Check if two-factor authentication is properly set up. A secret that is
+     * stored but can't be decrypted still counts: 2FA must not switch off
+     * because the APP_KEY changed.
      */
     public function isSetup(TwoFactorAuthenticatable $user): bool
     {
         return $user->getTwoFactorEnabledAt() !== null &&
-               $user->getTwoFactorSecret() !== null;
+               TwoFactorSecret::of($user) !== null;
     }
 
     /**

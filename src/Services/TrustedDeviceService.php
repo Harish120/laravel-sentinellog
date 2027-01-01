@@ -11,6 +11,7 @@ use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\TrustedDevice;
 use Harryes\SentinelLog\Support\NotificationFormatter;
 use Harryes\SentinelLog\Support\SecurityEvents;
+use Harryes\SentinelLog\Support\TwoFactorSecret;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -223,13 +224,14 @@ class TrustedDeviceService
     /**
      * Identifies the user's current 2FA secret and password without storing
      * anything that helps recover them: an HMAC keyed with the app key. Null
-     * when the user has no 2FA secret.
+     * when the user has no 2FA secret, or one that can't be decrypted: no
+     * device is trusted then.
      */
     private function credentialsFingerprint(TwoFactorAuthenticatable&Authenticatable $user): ?string
     {
-        $secret = $user->getTwoFactorSecret();
+        $secret = TwoFactorSecret::of($user);
 
-        if ($secret === null || $secret === '') {
+        if (! is_string($secret) || $secret === '') {
             return null;
         }
 

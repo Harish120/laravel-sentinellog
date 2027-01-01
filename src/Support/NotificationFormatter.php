@@ -63,6 +63,25 @@ final class NotificationFormatter
     }
 
     /**
+     * A duration in minutes as people say it: "30 minutes", "1 hour 30
+     * minutes", "24 hours", "2 days".
+     */
+    public static function duration(int $minutes): string
+    {
+        $minutes = max(1, $minutes);
+        $plural  = fn (int $n, string $unit): string => $n . ' ' . $unit . ($n === 1 ? '' : 's');
+
+        if ($minutes >= 2880 && $minutes % 1440 === 0) {
+            return $plural(intdiv($minutes, 1440), 'day');
+        }
+
+        $hours = intdiv($minutes, 60);
+        $rest  = $minutes % 60;
+
+        return trim(($hours > 0 ? $plural($hours, 'hour') : '') . ($rest > 0 ? ' ' . $plural($rest, 'minute') : ''));
+    }
+
+    /**
      * Plain text for channels without markup (e.g. Telegram without parse_mode).
      * Strips control and invisible characters (including bidi overrides that
      * can disguise text), collapses whitespace so a value cannot start a new

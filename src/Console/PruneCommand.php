@@ -42,7 +42,16 @@ class PruneCommand extends Command
         }
 
         $option = $this->option('days');
-        $days   = is_numeric($option) ? (int) $option : (int) config('sentinel-log.prune.days', 30);
+
+        // A typo must stop the command: falling back to the configured
+        // period would delete logs the admin asked to keep.
+        if ($option !== null && preg_match('/^-?\d+$/', trim((string) $option)) !== 1) {
+            $this->components->error('--days must be a whole number of days, for example --days=90.');
+
+            return self::INVALID;
+        }
+
+        $days = $option !== null ? (int) trim((string) $option) : (int) config('sentinel-log.prune.days', 30);
 
         if ($days < 1) {
             $this->components->error('--days must be at least 1.');

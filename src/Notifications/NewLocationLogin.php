@@ -70,8 +70,7 @@ class NewLocationLogin extends Notification
             ->line("If this was you, [click here to confirm the login]({$verifyUrl}).")
             ->line('If you did **not** log in, click the button below to immediately revoke this session.')
             ->action('No, deny this login', $denyUrl)
-            ->line("Both links expire in {$expiresIn} minutes.")
-            ->salutation('The Security Team');
+            ->line('Both links expire in ' . NotificationFormatter::duration((int) $expiresIn) . '.');
     }
 
     public function toSlack(object $notifiable): SlackMessage
