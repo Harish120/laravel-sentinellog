@@ -1,6 +1,6 @@
 {
   "name": "harryes/laravel-sentinellog",
-  "description": "A vigilant authentication logging and security package for Laravel 10-13 (PHP 8.2–8.5).",
+  "description": "One package for Laravel login security: login logs, alerts, brute-force and IP blocking, 2FA, trusted devices and session protection (Laravel 10-13, PHP 8.2-8.5).",
   "type": "laravel-package",
   "license": "MIT",
   "keywords": [
@@ -9,9 +9,17 @@
     "log",
     "authentication",
     "security",
-    "laravel-package"
+    "laravel-package",
+    "2fa",
+    "two-factor",
+    "totp",
+    "session",
+    "brute-force",
+    "login",
+    "device",
+    "audit"
   ],
-  "homepage": "https://github.com/harryes/laravel-sentinellog",
+  "homepage": "https://github.com/Harish120/laravel-sentinellog",
   "authors": [
     {
       "name": "Harryes",
