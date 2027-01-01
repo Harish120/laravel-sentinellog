@@ -167,6 +167,8 @@ Keep the 2FA columns out of `$fillable`: the package never mass-assigns them, an
 
 > **Security:** Use the `encrypted` cast. It encrypts the 2FA secret with your `APP_KEY`, so a database dump does not expose TOTP secrets. An encrypted secret is 256 characters, so the package's migration creates a `TEXT` column. Installs that ran an earlier version had `VARCHAR(255)`, which rejects or truncates encrypted secrets; run `php artisan migrate` to widen it. If you already have plaintext secrets, adding the cast makes them unreadable (Laravel throws a `DecryptException`). Re-encrypt them once, before you deploy the cast, for example: `User::whereNotNull('two_factor_secret')->each(fn ($u) => DB::table('users')->where('id', $u->id)->update(['two_factor_secret' => encrypt($u->getRawOriginal('two_factor_secret'), false)]));`
 
+> **Changing `APP_KEY`?** Put the old key in `APP_PREVIOUS_KEYS` (Laravel 11+) so existing 2FA secrets and sessions keep working. Trusted devices ask for a code once more after the change. Without the old key, the secrets can't be decrypted: 2FA stays required, authenticator codes are refused, and users sign in with a recovery code and set up 2FA again. The package logs a warning naming the cause.
+
 ## Upgrading
 
 Read the [upgrade guide](UPGRADE.md) before updating, and run `php artisan migrate` after. 1.6.0 and 1.2.0 are security releases that change some defaults. The [changelog](CHANGELOG.md) lists what changed.
@@ -392,7 +394,13 @@ There are three layers of protection:
   - The lock series is forgotten after a day without a new lock.
   - It applies to allowlisted IPs too, and to usernames that don't exist.
 
-**Use the Redis, Memcached or database cache store in production.** Their counters are atomic. The `array` and `null` stores keep nothing between requests, so the limits never trigger. The `file` store's counters are not atomic, so an attacker sending guesses in parallel can get several more than `threshold` through before the throttle applies.
+**Use the Redis, Memcached or database cache store in production.** Their counters are atomic. The `file` store's counters are not atomic, so an attacker sending guesses in parallel can get several more than `threshold` through before the throttle applies. The `array` and `null` stores keep nothing between requests, so with them:
+
+- the brute force limits and the 2FA lockout never trigger;
+- a 2FA code can be used again within its 30 seconds;
+- a revoked or signed-out device keeps working until the next session check, up to `sessions.touch_interval` seconds (60 by default), instead of being signed out on its next request.
+
+On SQLite (the default database of new Laravel apps) the database cache store works too. Parallel requests can find the database locked for a moment, and the package tries the count again instead of failing the request.
 
 > **Behind a load balancer, CDN or reverse proxy?** Brute force protection, geo-fencing and the audit log all rely on `$request->ip()`. You **must** configure Laravel's [trusted proxies](https://laravel.com/docs/requests#configuring-trusted-proxies) correctly:
 > - **Not configured:** every visitor appears to come from the proxy's IP. All users then share one counter, and a handful of failed logins can block the whole site.
