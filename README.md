@@ -13,7 +13,7 @@
 - **Authentication Logging**: Logs login, logout, and failed attempts.
 - **Device & Geolocation Tracking**: Tracks devices and locations for authentication events.
 - **Notifications**: Alerts for new device logins and failed attempts.
-- **Two-Factor Authentication (2FA)**: TOTP-based 2FA with QR code support and one-time recovery codes.
+- **Two-Factor Authentication (2FA)**: TOTP-based 2FA with QR code support, one-time recovery codes, and trusted devices that skip the challenge.
 - **Session Management**: Tracks multiple sessions and detects hijacking.
 - **Brute Force Protection**: Rate-limits login attempts and blocks suspicious IPs.
 - **Geo-Fencing**: Restricts logins to specific countries.
@@ -202,6 +202,10 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
         'verify_route'  => 'two-factor.verify',
         'max_attempts'  => 5,  // wrong codes per user before attempt() locks out
         'decay_minutes' => 15, // length of that lockout window
+        'trusted_devices' => [
+            'enabled' => true, // nothing is trusted unless your app calls trust()
+            'days'    => 30,   // how long a trusted browser skips the challenge
+        ],
     ],
 ```
 
@@ -209,6 +213,7 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 - `required` — when `true`, the middleware redirects **any** user who has not set up 2FA to the setup route; when `false` (default), only users who have already set up 2FA are prompted to verify. With `required` on, a signed-in user whose model does not implement `TwoFactorAuthenticatable` is refused with a 403 (and the misconfiguration is reported), rather than let through. If only some of your user types use 2FA, apply the middleware only to their routes or guard.
 - The middleware can wrap your whole app, including the setup and verify pages: it never redirects a request to the page it is already on, or to that page's sub-routes (for example a `two-factor.verify.store` POST that submits the code).
 - `max_attempts` / `decay_minutes` — brute-force protection for the 2FA challenge. After `max_attempts` wrong codes, `attempt()` refuses every code, correct ones included, until the window passes.
+- `trusted_devices` — "remember this device". See [Trusted devices](#trusted-devices-remember-this-device). Setting `days` to `0` or `enabled` to `false` turns it off, and existing trust is ignored.
 
 > **Important:** The package does not register a `two-factor.setup` route — you must define it in your own application. If your route has a different name, set `setup_route` to match or use the `SENTINEL_LOG_2FA_SETUP_ROUTE` env variable.
 
@@ -348,6 +353,8 @@ Add these to `.env`:
     SENTINEL_LOG_2FA_ENABLED=true
     SENTINEL_LOG_2FA_REQUIRED=false
     SENTINEL_LOG_2FA_SETUP_ROUTE=two-factor.setup
+    SENTINEL_LOG_2FA_TRUSTED_DEVICES_ENABLED=true
+    SENTINEL_LOG_2FA_TRUSTED_DEVICES_DAYS=30
     SENTINEL_LOG_GEO_PROVIDER_URL=https://ipwho.is
     SENTINEL_LOG_GEO_FENCING_ENABLED=true
     SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES="United States,Canada"
@@ -431,6 +438,45 @@ Accept a recovery code on the 2FA page:
 - Call `deleteRecoveryCodes($user)` when a user turns off 2FA or deletes their account.
 
 > Keep the route name starting with your `verify_route` name (`two-factor.verify` here). The 2FA middleware then lets the request through if it covers this route.
+
+### Trusted devices (remember this device)
+Let users skip the 2FA challenge on a browser they trust. After they pass the challenge, call `trust()` if they ticked "Don't ask again on this device":
+```php
+    use Harryes\SentinelLog\Services\TrustedDeviceService;
+
+    Route::post('/2fa/verify', function (TwoFactorAuthenticationService $service, TrustedDeviceService $devices) {
+        $user = auth()->user();
+
+        if (! $service->attempt($user, (string) request('code'))) {
+            return back()->withErrors(['code' => 'Invalid code']);
+        }
+
+        if (request()->boolean('remember_device')) {
+            $devices->trust($user); // skips the challenge on this browser for 30 days
+        }
+
+        return redirect()->intended('/dashboard');
+    })->name('two-factor.verify.store')->middleware('auth');
+```
+
+On the next login from that browser, the `sentinel-log.2fa` middleware lets the user straight through and logs `2fa_trusted_device`. Nothing else changes in your app.
+
+- Trust is tied to the package's HttpOnly device cookie and to one user. Another browser, or another account on the same browser, still gets the challenge.
+- `trust()` only works in a session that has just passed 2FA for that user. Otherwise it returns `null`.
+- Trust ends after `days` (30 by default). It also ends early when:
+  - the user's 2FA secret changes (2FA turned off and on again),
+  - the user clicks "deny this login" in a new-location email from that browser,
+  - you revoke it.
+- Only a hash of the device cookie is stored.
+
+Show and manage trusted devices on an account page:
+```php
+    $devices->devices($user);        // the current browser first; each has name, ip_address, last_used_at, expires_at, is_current
+    $devices->revoke($user, $id);    // stop trusting one (false if it isn't this user's)
+    $devices->revokeAll($user);      // stop trusting all of them
+```
+
+> **Call `revokeAll($user)` when a user changes or resets their password.** Like any "remember this device" feature, someone with both the password and the browser's device cookie could otherwise sign in without a code. Changing the app key also ends all trust.
 
 ### Failed Login Attempt Notifications
 
@@ -556,6 +602,7 @@ SentinelLog dispatches Laravel events, so your app can react in its own way: pos
 | `NewDeviceDetected` | A user logs in from a new browser | `user`, `log` |
 | `SessionHijacked` | A session seems to be used from another browser | `user`, `log`, `reason` |
 | `LocationLoginDenied` | A user clicks "deny this login" in a new-location email | `verification` |
+| `DeviceTrusted` | A user trusts a browser to skip the 2FA challenge | `user`, `device` |
 
 All of them are in the `Harryes\SentinelLog\Events` namespace and implement the `SecurityEvent` interface, so you can listen for that to get every one:
 
@@ -593,6 +640,7 @@ It runs every cleanup below and prints what it deleted:
 | Expired IP blocks | `BruteForceProtectionService::pruneExpired()` |
 | Tracked sessions idle longer than `session.lifetime` | `SessionTrackingService::pruneStale()` |
 | Expired SSO tokens | `SsoAuthenticationService::pruneExpired()` |
+| Expired trusted devices | `TrustedDeviceService::pruneExpired()` |
 
 ```php
 'prune' => [

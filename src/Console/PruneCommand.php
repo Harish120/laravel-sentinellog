@@ -9,6 +9,7 @@ use Harryes\SentinelLog\Services\BruteForceProtectionService;
 use Harryes\SentinelLog\Services\LocationVerificationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\SsoAuthenticationService;
+use Harryes\SentinelLog\Services\TrustedDeviceService;
 use Illuminate\Console\Command;
 
 /**
@@ -32,6 +33,7 @@ class PruneCommand extends Command
         LocationVerificationService $locationVerifications,
         SessionTrackingService $sessions,
         SsoAuthenticationService $sso,
+        TrustedDeviceService $trustedDevices,
     ): int {
         if (! config('sentinel-log.prune.enabled', true)) {
             $this->components->info('Pruning is disabled (sentinel-log.prune.enabled). Nothing was deleted.');
@@ -55,6 +57,7 @@ class PruneCommand extends Command
             'Expired IP blocks'                               => $bruteForce->pruneExpired(),
             'Stale tracked sessions'                          => $sessions->pruneStale(),
             'Expired SSO tokens'                              => $sso->pruneExpired(),
+            'Expired trusted devices'                         => $trustedDevices->pruneExpired(),
         ];
 
         foreach ($results as $label => $count) {
