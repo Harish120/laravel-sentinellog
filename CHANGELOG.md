@@ -17,6 +17,7 @@ A security release from an OWASP-based audit. Run `php artisan migrate` and read
 
 ### Changed
 
+- **No session limit by default.** `sessions.max_active` was 5, so a user's sixth device was refused with a 403, and they couldn't sign in to sign out the others. It is now `null` (no limit); set it, or `SENTINEL_LOG_MAX_SESSIONS`, to keep a cap. Without a cap, logins also skip the query that counted sessions.
 - "Verify" and "deny this login" links in new-location emails now last 24 hours (`location_verification.token_ttl`, was 30 minutes), so a user who reads the email later can still deny the login.
 - "Deny this login" no longer tries to delete the session from the session store by its ID. It signs the session out through `TrackSessionActivity` on its next request, as it already did for the file and cookie drivers.
 - With `enabled` off, nothing is written to the authentication log, including geo-fence blocks and location verify/deny entries, which were written before. Suspected session hijacking is still logged.

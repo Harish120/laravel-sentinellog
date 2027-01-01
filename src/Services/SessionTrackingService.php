@@ -102,7 +102,8 @@ class SessionTrackingService
         $sessionId   = SessionReference::trackingId($session->getId());
         $guard       = $this->guardName($guard);
         $previousId  = $this->trackedLogins()[$guard] ?? null;
-        $maxSessions = (int) config('sentinel-log.sessions.max_active', 5);
+        // Null or 0 (the default) means no limit.
+        $maxSessions = (int) config('sentinel-log.sessions.max_active');
         $fingerprint = $this->fingerprintService->generate();
         $location    = $this->geoService->getLocation($this->request->ip());
 
@@ -114,19 +115,21 @@ class SessionTrackingService
                 SentinelSession::where('session_id', $previousId)->delete();
             }
 
-            // Lock rows for this user to prevent concurrent logins bypassing the limit.
-            // Only sessions active within the session lifetime count: a session
-            // that simply expired (browser closed, no logout) must not hold a
-            // slot forever, or the user is eventually locked out for good.
-            $activeSessionIds = $this->queryFor($authenticatable)
-                ->where('last_activity', '>=', $this->staleBefore())
-                ->lockForUpdate()
-                ->pluck('session_id');
+            if ($maxSessions > 0) {
+                // Lock rows for this user to prevent concurrent logins bypassing the limit.
+                // Only sessions active within the session lifetime count: a session
+                // that simply expired (browser closed, no logout) must not hold a
+                // slot forever, or the user is eventually locked out for good.
+                $activeSessionIds = $this->queryFor($authenticatable)
+                    ->where('last_activity', '>=', $this->staleBefore())
+                    ->lockForUpdate()
+                    ->pluck('session_id');
 
-            $activeSessions = $activeSessionIds->reject(fn ($id) => $id === $sessionId)->count();
+                $activeSessions = $activeSessionIds->reject(fn ($id) => $id === $sessionId)->count();
 
-            if ($activeSessions >= $maxSessions) {
-                throw new Exception('Maximum active sessions exceeded');
+                if ($activeSessions >= $maxSessions) {
+                    throw new Exception('Maximum active sessions exceeded');
+                }
             }
 
             return SentinelSession::updateOrCreate(

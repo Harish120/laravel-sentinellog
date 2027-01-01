@@ -183,3 +183,28 @@ it('prunes only records idle longer than the session lifetime', function () {
 it('adds the activity middleware to the web group', function () {
     expect(app('router')->getMiddlewareGroups()['web'] ?? [])->toContain(TrackSessionActivity::class);
 });
+
+it('has no session limit by default', function (mixed $limit) {
+    config(['sentinel-log.sessions.max_active' => $limit]);
+    $user = makeUser();
+
+    foreach (range(1, 8) as $i) {
+        SentinelSession::create([
+            'authenticatable_id'   => $user->id,
+            'authenticatable_type' => get_class($user),
+            'session_id'           => "browser-{$i}",
+            'last_activity'        => now()->subMinutes(5),
+        ]);
+    }
+
+    Auth::login($user);
+
+    expect(Auth::check())->toBeTrue()
+        ->and(SentinelSession::where('authenticatable_id', $user->id)->count())->toBe(9);
+})->with(['null' => [null], 'zero' => [0]]);
+
+it('ships with no session limit', function () {
+    $config = require __DIR__ . '/../../config/sentinel-log.php';
+
+    expect($config['sessions']['max_active'])->toBeNull();
+});
