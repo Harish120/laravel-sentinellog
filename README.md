@@ -20,6 +20,39 @@
 - **Single Sign-On (SSO)**: Token-based SSO for seamless authentication.
 - **New Location Verification**: Detects logins from unrecognised locations and emails the user a verify/deny link, invalidating the session on denial.
 
+## How it compares
+
+SentinelLog puts login monitoring, login protection and session security in one package. Other packages are excellent at parts of this, and some do things SentinelLog doesn't:
+
+| | SentinelLog | [rappasoft/laravel-authentication-log](https://github.com/rappasoft/laravel-authentication-log) | [spatie/laravel-suspicious-login](https://github.com/spatie/laravel-suspicious-login) | [laravel/fortify](https://laravel.com/docs/fortify) |
+|---|---|---|---|---|
+| Login history | ✓ logins, logouts, failures | ✓ logins, logouts, failures | ✓ login attempts | — |
+| New-device alerts | ✓ | ✓ | ✓ part of a risk score | — |
+| New-location alerts | ✓ with a "this wasn't me" link that ends the session | Detects rapid location changes | ✓ part of a risk score | — |
+| Failed-login alerts | ✓ | ✓ | — | — |
+| Throttles wrong passwords per account + IP | ✓ | — | — | ✓ |
+| Blocks an IP that tries many accounts | ✓ | — | — | — |
+| Country allow-list | ✓ at login and on routes | — | ✓ at login | — |
+| Blocks logins by risk score | — | — | ✓ | — |
+| TOTP 2FA with recovery codes | ✓ | — | — | ✓ |
+| Active sessions: sign out one device or all others | ✓ | ✓ | — | — |
+| Limits sessions per user | ✓ | — | — | — |
+| Catches a stolen session cookie on its next request | ✓ | — | — | — |
+| Trusted devices | — | ✓ | — | — |
+| Login statistics and CSV/JSON export | — | ✓ | — | — |
+| Alert channels | Mail, Slack, Discord, Teams, Telegram, webhook | Mail, Slack, SMS, webhooks | Mail | — |
+| Laravel events for your own actions | ✓ | Webhooks | ✓ | — |
+| Laravel versions | 10–13 | 11–13 | 11–13 (PHP 8.4+) | 12–13 |
+
+✓ = included. — = not covered by the package's README or docs. Based on each package's documentation in January 2027; check their docs for changes since.
+
+**When to pick which:**
+
+- **You use Fortify, Breeze or Jetstream for sign-in and 2FA.** Keep it. Add SentinelLog for what those don't cover: new-device and new-location alerts, IP blocking, session limits, the active-sessions page and stolen-cookie detection. SentinelLog's own 2FA is optional.
+- **You want login history, trusted devices and statistics.** rappasoft/laravel-authentication-log is the most widely used and does this well.
+- **You want flexible, score-based decisions about suspicious logins.** spatie/laravel-suspicious-login lets you weigh each signal and choose what happens at each risk level.
+- **You want one package that detects, blocks and alerts, including on sessions after sign-in.** That's what SentinelLog is for.
+
 ## Demo Project
 
 Want to see Laravel SentinelLog in action? Check out our demo project:
