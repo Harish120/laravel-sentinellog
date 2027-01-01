@@ -61,6 +61,11 @@ class GeolocationService
             return $this->local('Private network');
         }
 
+        // An empty provider URL turns lookups off: no IP leaves the app.
+        if (trim((string) config('sentinel-log.geo_provider_url', 'https://ipwho.is')) === '') {
+            return $this->unknown($ip);
+        }
+
         $cacheKey = "sentinel_log_geo_{$ip}";
         $data = Cache::get($cacheKey);
 

@@ -48,7 +48,7 @@ class SessionHijackingDetected extends Notification
             ->line("**IP Address:** {$ip}")
             ->line("**Location:** {$city}, {$country}")
             ->line("**Device:** {$device}")
-            ->line("**Last Activity:** {$this->session->last_activity}")
+            ->line('**Last Activity:** ' . NotificationFormatter::time($this->session->last_activity))
             ->action('Review Sessions', url('/'));
     }
 
@@ -80,7 +80,7 @@ class SessionHijackingDetected extends Notification
             "Reason: {$reason}\n" .
             "IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
-            "Last activity: {$this->session->last_activity}"
+            'Last activity: ' . NotificationFormatter::time($this->session->last_activity)
         );
     }
 
@@ -99,7 +99,7 @@ class SessionHijackingDetected extends Notification
             "Reason: {$reason}\n" .
             "IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
-            "Last activity: {$this->session->last_activity}";
+            'Last activity: ' . NotificationFormatter::time($this->session->last_activity);
     }
 
     /**

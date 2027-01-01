@@ -42,7 +42,7 @@ class NewDeviceLogin extends Notification
             ->line("**IP Address:** {$ip}")
             ->line("**Location:** {$city}, {$country}")
             ->line("**Device:** {$device}")
-            ->line("**Time:** {$this->log->event_at}")
+            ->line('**Time:** ' . NotificationFormatter::time($this->log->event_at))
             ->action('Review Activity', url('/'));
     }
 
@@ -74,7 +74,7 @@ class NewDeviceLogin extends Notification
             "IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
             "Device: {$device}\n" .
-            "Time: {$this->log->event_at}"
+            'Time: ' . NotificationFormatter::time($this->log->event_at)
         );
     }
 
@@ -93,7 +93,7 @@ class NewDeviceLogin extends Notification
             "IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
             "Device: {$device}\n" .
-            "Time: {$this->log->event_at}";
+            'Time: ' . NotificationFormatter::time($this->log->event_at);
     }
 
     /**

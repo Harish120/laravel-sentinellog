@@ -4,6 +4,10 @@
 
 Run `php artisan migrate`. It replaces the session IDs stored in the authentication log, `sentinel_sessions` and `location_verifications` with their keyed hash. On a large log it takes a while; running `php artisan sentinel-log:prune` first makes it quicker. Signed-in users stay signed in.
 
+The same `migrate` adds two indexes used by `sentinel-log:prune`.
+
+`getQrCodeUrl()` now names your app (`app.name`) instead of "SentinelLog" when you don't pass an issuer. Users who already set up 2FA keep the old name in their authenticator app, and their codes keep working. Pass `'SentinelLog'` as the third argument to keep the old name for new setups.
+
 If your own code compares the package's `session_id` columns with Laravel's session ID (for example by joining the `sessions` table), compare with `SessionReference::trackingId($sessionId)` instead. The hash uses your app key, so after rotating the key, new entries no longer match old ones for the same session.
 
 If you published the config, add these (the defaults apply when they're missing):

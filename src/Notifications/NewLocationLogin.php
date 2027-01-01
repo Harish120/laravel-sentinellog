@@ -66,7 +66,7 @@ class NewLocationLogin extends Notification
             ->line('We detected a login to your account from a new location.')
             ->line("**Location:** {$city}, {$country}")
             ->line("**IP Address:** {$ip}")
-            ->line("**Time:** " . $this->verification->created_at->format('D, d M Y H:i:s T'))
+            ->line("**Time:** " . NotificationFormatter::time($this->verification->created_at))
             ->line("If this was you, [click here to confirm the login]({$verifyUrl}).")
             ->line('If you did **not** log in, click the button below to immediately revoke this session.')
             ->action('No, deny this login', $denyUrl)
@@ -103,7 +103,7 @@ class NewLocationLogin extends Notification
             "**New login location detected**\n" .
             "Location: {$city}, {$country}\n" .
             "IP: {$ip}\n" .
-            "Time: " . $this->verification->created_at->format('D, d M Y H:i:s T') . "\n" .
+            "Time: " . NotificationFormatter::time($this->verification->created_at) . "\n" .
             "This was me: {$verifyUrl}\n" .
             "Not me, revoke this session: {$denyUrl}"
         );
@@ -125,7 +125,7 @@ class NewLocationLogin extends Notification
         return "New login location detected.\n" .
             "Location: {$city}, {$country}\n" .
             "IP: {$ip}\n" .
-            "Time: " . $this->verification->created_at->format('D, d M Y H:i:s T') . "\n" .
+            "Time: " . NotificationFormatter::time($this->verification->created_at) . "\n" .
             "This was me: {$verifyUrl}\n" .
             "Not me, revoke this session: {$denyUrl}";
     }

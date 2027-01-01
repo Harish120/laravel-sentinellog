@@ -287,18 +287,23 @@ class TwoFactorAuthenticationService
     }
 
     /**
-     * Generate a QR code URL for authenticator apps.
+     * The otpauth:// URI that authenticator apps read. Render it as a QR code
+     * (for example with bacon/bacon-qr-code) for the user to scan. The issuer
+     * is the name the app shows; it defaults to your app's name.
      */
-    public function getQrCodeUrl(string $secret, string $email, string $issuer = 'SentinelLog'): string
+    public function getQrCodeUrl(string $secret, string $email, ?string $issuer = null): string
     {
-        $label = urlencode("{$issuer}:{$email}");
+        $issuer ??= (string) config('app.name', 'Laravel');
+
+        // rawurlencode: authenticator apps show a "+" from urlencode literally.
+        $label = rawurlencode("{$issuer}:{$email}");
         $params = http_build_query([
             'secret' => $secret,
             'issuer' => $issuer,
             'algorithm' => 'SHA1',
             'digits' => 6,
             'period' => 30,
-        ]);
+        ], '', '&', PHP_QUERY_RFC3986);
 
         return "otpauth://totp/{$label}?{$params}";
     }

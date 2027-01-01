@@ -48,6 +48,14 @@ class BruteForceProtectionService
 
     protected GeolocationService $geoService;
 
+    /**
+     * Answers from isIpBlocked() in this request, by IP. A failed login asks
+     * twice (before logging it and before counting it).
+     *
+     * @var array<string, bool>
+     */
+    private array $blockedIps = [];
+
     public function __construct(Request $request, GeolocationService $geoService)
     {
         $this->request = $request;
@@ -65,10 +73,9 @@ class BruteForceProtectionService
 
         // The bare IP is checked as well so block records created before IPv6
         // grouping was introduced keep working.
-        $blocked = BlockedIp::whereIn('ip_address', array_unique([$ip, $this->networkKey($ip)]))
-            ->get();
-
-        return $blocked->contains(fn (BlockedIp $record) => $record->isActive());
+        return $this->blockedIps[$ip] ??= BlockedIp::whereIn('ip_address', array_unique([$ip, $this->networkKey($ip)]))
+            ->get()
+            ->contains(fn (BlockedIp $record) => $record->isActive());
     }
 
     /**
@@ -132,6 +139,7 @@ class BruteForceProtectionService
                 ]
             );
             Cache::forget($this->ipCacheKey($ip));
+            $this->blockedIps = [];
             SecurityEvents::dispatch(new IpBlocked($this->networkKey($ip), $block));
             abort(403, 'Too many login attempts. Your IP is now blocked.');
         }

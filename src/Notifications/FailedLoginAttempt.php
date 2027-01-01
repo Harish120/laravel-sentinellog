@@ -45,7 +45,7 @@ class FailedLoginAttempt extends Notification
             ->line("**Last Attempt IP:** {$ip}")
             ->line("**Location:** {$city}, {$country}")
             ->line("**Device:** {$device}")
-            ->line("**Time:** {$this->log->event_at}")
+            ->line('**Time:** ' . NotificationFormatter::time($this->log->event_at))
             ->action('Secure Your Account', url('/'));
     }
 
@@ -75,7 +75,7 @@ class FailedLoginAttempt extends Notification
             "**{$this->attemptCount} failed login attempts on this account**\n" .
             "Last IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
-            "Time: {$this->log->event_at}"
+            'Time: ' . NotificationFormatter::time($this->log->event_at)
         );
     }
 
@@ -92,7 +92,7 @@ class FailedLoginAttempt extends Notification
         return "{$this->attemptCount} failed login attempts on this account.\n" .
             "Last IP: {$ip}\n" .
             "Location: {$city}, {$country}\n" .
-            "Time: {$this->log->event_at}";
+            'Time: ' . NotificationFormatter::time($this->log->event_at);
     }
 
     /**

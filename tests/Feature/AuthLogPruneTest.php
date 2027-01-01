@@ -71,3 +71,19 @@ it('does not delete recent logs', function () {
 it('returns zero when there is nothing to prune', function () {
     expect(AuthenticationLog::pruneOlderThan(30))->toBe(0);
 });
+
+it('deletes a large backlog in batches', function () {
+    $user = makeUser();
+    $row = fn (int $days) => [
+        'authenticatable_id' => $user->id, 'authenticatable_type' => get_class($user), 'event_name' => 'login',
+        'is_successful' => true, 'ip_address' => '127.0.0.1', 'event_at' => now()->subDays($days),
+    ];
+
+    foreach (array_chunk(array_fill(0, 2500, $row(40)), 500) as $chunk) {
+        AuthenticationLog::insert($chunk);
+    }
+    AuthenticationLog::insert([$row(5), $row(5)]);
+
+    expect(AuthenticationLog::pruneOlderThan(30))->toBe(2500)
+        ->and(AuthenticationLog::count())->toBe(2);
+});

@@ -255,3 +255,37 @@ it('does not send the alert when it is turned off', function () {
 
     Notification::assertNotSentTo($user, PasswordChangedAlert::class);
 });
+
+it('keeps sessions signed in when the app key is rotated with APP_PREVIOUS_KEYS', function () {
+    $user = pwUser();
+    pwSignIn($user);
+    pwRequest();
+
+    $oldKey = config('app.key');
+    config([
+        'app.key'           => 'base64:' . base64_encode(str_repeat('n', 32)),
+        'app.previous_keys' => [$oldKey],
+    ]);
+    pwNextRequest();
+
+    expect(pwRequest())->toBe('ok')
+        ->and(session(SessionTrackingService::PASSWORD_KEY)['web'])->toBe(app(SessionTrackingService::class)->passwordFingerprint($user));
+
+    Notification::assertNothingSent();
+});
+
+it('still signs out a session on the old password after the app key is rotated', function () {
+    $user = pwUser();
+    pwSignIn($user);
+    pwRequest();
+
+    $oldKey = config('app.key');
+    config([
+        'app.key'           => 'base64:' . base64_encode(str_repeat('n', 32)),
+        'app.previous_keys' => [$oldKey],
+    ]);
+    pwChangeElsewhere($user);
+    pwNextRequest();
+
+    expect(pwRequest())->toBe('logged-out');
+});
