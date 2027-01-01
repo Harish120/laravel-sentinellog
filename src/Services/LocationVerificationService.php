@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Events\LocationLoginDenied;
 use Harryes\SentinelLog\Support\SecurityEvents;
 use Harryes\SentinelLog\Models\AuthenticationLog;
@@ -107,18 +108,20 @@ class LocationVerificationService
 
             $record->update(['verified_at' => now()]);
 
-            AuthenticationLog::create([
-                'authenticatable_id'   => $record->authenticatable_id,
-                'authenticatable_type' => $record->authenticatable_type,
-                'session_id'           => $record->session_id,
-                'event_name'           => 'location_verified',
-                'ip_address'           => $record->ip_address,
-                'user_agent'           => $record->user_agent,
-                'device_info'          => $record->device_info,
-                'location'             => $record->location,
-                'is_successful'        => true,
-                'event_at'             => now(),
-            ]);
+            if (AuditLog::enabled()) {
+                AuthenticationLog::create([
+                    'authenticatable_id'   => $record->authenticatable_id,
+                    'authenticatable_type' => $record->authenticatable_type,
+                    'session_id'           => $record->session_id,
+                    'event_name'           => 'location_verified',
+                    'ip_address'           => $record->ip_address,
+                    'user_agent'           => $record->user_agent,
+                    'device_info'          => $record->device_info,
+                    'location'             => $record->location,
+                    'is_successful'        => true,
+                    'event_at'             => now(),
+                ]);
+            }
 
             return $record;
         });
@@ -139,18 +142,20 @@ class LocationVerificationService
 
             $record->update(['denied_at' => now()]);
 
-            AuthenticationLog::create([
-                'authenticatable_id'   => $record->authenticatable_id,
-                'authenticatable_type' => $record->authenticatable_type,
-                'session_id'           => $record->session_id,
-                'event_name'           => 'location_denied',
-                'ip_address'           => $record->ip_address,
-                'user_agent'           => $record->user_agent,
-                'device_info'          => $record->device_info,
-                'location'             => $record->location,
-                'is_successful'        => false,
-                'event_at'             => now(),
-            ]);
+            if (AuditLog::enabled()) {
+                AuthenticationLog::create([
+                    'authenticatable_id'   => $record->authenticatable_id,
+                    'authenticatable_type' => $record->authenticatable_type,
+                    'session_id'           => $record->session_id,
+                    'event_name'           => 'location_denied',
+                    'ip_address'           => $record->ip_address,
+                    'user_agent'           => $record->user_agent,
+                    'device_info'          => $record->device_info,
+                    'location'             => $record->location,
+                    'is_successful'        => false,
+                    'event_at'             => now(),
+                ]);
+            }
 
             // Remove the tracking record and flag the session as revoked. The
             // TrackSessionActivity middleware then logs that session out on its

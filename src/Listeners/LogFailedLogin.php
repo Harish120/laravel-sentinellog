@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Contracts\NotifiableWithFailedAttempt;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\BruteForceProtectionService;
@@ -32,16 +33,14 @@ class LogFailedLogin
 
     public function handle(Failed $event): void
     {
-        if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.failed', true)) {
-            return;
-        }
-
         $accountKey = $this->bruteForceService->accountKey($event->user, $event->credentials);
 
         // Already blocked or throttled: the attempt is refused below without
         // writing another row or sending another alert. This caps how many rows
         // (each holding attacker-chosen headers) a flood of attempts can create.
-        if (! $this->bruteForceService->isThrottled($accountKey, (string) request()->ip(), $event->user)) {
+        // The logging switches only decide whether the attempt is written
+        // down. It is counted and checked below either way.
+        if (AuditLog::enabled('failed') && ! $this->bruteForceService->isThrottled($accountKey, (string) request()->ip(), $event->user)) {
             // Logging must never decide whether the attempt is counted. If it
             // could throw past this point, anything that breaks it (a bad
             // header, the database, the mail server) would switch throttling off.

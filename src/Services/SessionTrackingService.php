@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Carbon\CarbonInterface;
 use Exception;
 use Harryes\SentinelLog\Support\SecurityEvents;
@@ -272,7 +273,7 @@ class SessionTrackingService
             $this->revokeOtherSessions($user);
         }
 
-        if (config('sentinel-log.enabled', true)) {
+        if (AuditLog::enabled()) {
             AuthenticationLog::create([
                 'authenticatable_id'   => $user->getAuthIdentifier(),
                 'authenticatable_type' => get_class($user),

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Events\AccountThrottled;
 use Harryes\SentinelLog\Events\GeoFenceBlocked;
 use Harryes\SentinelLog\Events\IpBlocked;
@@ -318,16 +319,18 @@ class BruteForceProtectionService
 
         if ($country && ! in_array($country, $allowedCountries, true)) {
             if ($this->shouldLogGeoFenceBlock($user)) {
-                AuthenticationLog::create([
-                    'authenticatable_id'   => $user?->getKey(),
-                    'authenticatable_type' => $user !== null ? get_class($user) : null,
-                    'event_name'           => 'geo_fence_blocked',
-                    'ip_address'           => $this->request->ip(),
-                    'user_agent'           => $this->request->userAgent(),
-                    'location'             => $location,
-                    'is_successful'        => false,
-                    'event_at'             => now(),
-                ]);
+                if (AuditLog::enabled()) {
+                    AuthenticationLog::create([
+                        'authenticatable_id'   => $user?->getKey(),
+                        'authenticatable_type' => $user !== null ? get_class($user) : null,
+                        'event_name'           => 'geo_fence_blocked',
+                        'ip_address'           => $this->request->ip(),
+                        'user_agent'           => $this->request->userAgent(),
+                        'location'             => $location,
+                        'is_successful'        => false,
+                        'event_at'             => now(),
+                    ]);
+                }
 
                 SecurityEvents::dispatch(new GeoFenceBlocked($user, (string) $this->request->ip(), $location));
             }

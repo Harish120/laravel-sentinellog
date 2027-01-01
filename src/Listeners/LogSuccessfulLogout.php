@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\GeolocationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
@@ -38,7 +39,7 @@ class LogSuccessfulLogout
         // whether or not it can be, or should be, written to the log.
         $this->sessionService->endTracking($event->guard);
 
-        if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.logout', true)) {
+        if (! AuditLog::enabled('logout')) {
             return;
         }
 

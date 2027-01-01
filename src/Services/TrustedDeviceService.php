@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
 use Harryes\SentinelLog\Events\DeviceTrusted;
 use Harryes\SentinelLog\Models\AuthenticationLog;
@@ -257,7 +258,7 @@ class TrustedDeviceService
 
     private function audit(Authenticatable $user, string $event): void
     {
-        if (! config('sentinel-log.enabled', true)) {
+        if (! AuditLog::enabled()) {
             return;
         }
 
