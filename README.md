@@ -297,7 +297,9 @@ Each session has `device` (e.g. "Firefox on MacOS"), `ip_address`, `location`, `
 - A signed-out session is logged out on its next request, with any session driver. This needs the `TrackSessionActivity` middleware, which runs on the `web` group by default.
 - `revokeSession()` only works on that user's own sessions, and returns `false` otherwise.
 - `revokeOtherSessions()` keeps every login in the current browser.
+- Both also end the user's "remember me" logins, so a signed-out device can't sign itself back in with its remember-me cookie. Open sessions carry on, the current one included, but no device is remembered once its session ends. `revokeOtherSessions()` does this even when no session was open elsewhere, because an idle remembered device has no session to list.
 - Consider Laravel's `password.confirm` middleware on these routes, as above, so someone at an unlocked computer can't sign the owner out of everything.
+- If a user thinks someone else got in, the fix is to **change their password**. That ends trusted devices by itself; follow it with `revokeOtherSessions()` to end the other sessions and remember-me logins.
 
 ### Brute Force Protection
 ```php
@@ -469,6 +471,7 @@ Accept a recovery code on the 2FA page:
 - Use is written to the audit log as `2fa_recovery_code_used`.
 - `remainingRecoveryCodes($user)` returns how many are left, so you can remind users to create new ones.
 - Call `deleteRecoveryCodes($user)` when a user turns off 2FA or deletes their account.
+- Put Laravel's `password.confirm` middleware on the routes that turn 2FA off and that create new recovery codes. New codes are a way past 2FA, so someone at an unlocked, signed-in computer must not be able to get them, or to switch 2FA off.
 
 > Keep the route name starting with your `verify_route` name (`two-factor.verify` here). The 2FA middleware then lets the request through if it covers this route.
 
@@ -603,7 +606,7 @@ Attempts are automatically rate-limited, and IPs are blocked after exceeding the
 When a user logs in from a city/country they have never used before, SentinelLog automatically sends them a `NewLocationLogin` notification with two action links:
 
 - **Yes, this was me** — opens a confirmation page. The user clicks confirm which submits a `POST` request, marking the location as trusted and logging a `location_verified` event.
-- **No, deny this login** — opens a confirmation page showing the location and IP details. The user clicks confirm which submits a `POST` request to revoke the session, logging a `location_denied` event. The revoked session is logged out on its next request by the `TrackSessionActivity` middleware. This works with every session driver, including `file` and `cookie`, and requires `sessions.enabled`.
+- **No, deny this login** — opens a confirmation page showing the location and IP details. The user clicks confirm which submits a `POST` request to revoke the session, logging a `location_denied` event. The revoked session is logged out on its next request by the `TrackSessionActivity` middleware. Because someone else has the password, the user's "remember me" logins and trusted devices are ended too. This works with every session driver, including `file` and `cookie`, and requires `sessions.enabled`.
 
 > **Why confirmation pages for both links?** Email security scanners (Outlook Safe Links, Apple Mail, Gmail) automatically follow every link in an email on delivery. Without a confirmation step, scanners would silently trust or revoke the session before the user even reads the email.
 
@@ -654,7 +657,7 @@ Event::listen(RecoveryCodeUsed::class, function (RecoveryCodeUsed $event) {
 
 - Events fire whether or not the matching built-in alert is turned on.
 - If a listener throws, the error is reported and the package carries on. A broken listener can't let a refused login through or break a login.
-- Heavy work, like calling another service, belongs in a [queued listener](https://laravel.com/docs/events#queued-event-listeners), because these events fire during the request.
+- Heavy work, like calling another service, belongs in a [queued listener](https://laravel.com/docs/events#queued-event-listeners), because these events fire during the request. The events use `SerializesModels`, so the queue stores only model references and the listener gets fresh models. Session IDs and password hashes never end up in the jobs table or Redis.
 
 ## Scheduled Maintenance
 

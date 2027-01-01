@@ -17,6 +17,9 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
  * @property string $password
  * @property string|null $two_factor_secret
  * @property \Carbon\Carbon|null $two_factor_enabled_at
+ * @property string|null $remember_token
+ * @property \Carbon\Carbon|null $created_at
+ * @property \Carbon\Carbon|null $updated_at
  */
 class User extends Authenticatable implements TwoFactorAuthenticatable, NotifiableWithFailedAttempt
 {

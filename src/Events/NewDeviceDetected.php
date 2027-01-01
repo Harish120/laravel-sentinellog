@@ -6,6 +6,7 @@ namespace Harryes\SentinelLog\Events;
 
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Queue\SerializesModels;
 
 /**
  * A user logged in from a browser they haven't used before. Dispatched
@@ -13,6 +14,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
  */
 class NewDeviceDetected implements SecurityEvent
 {
+    use SerializesModels;
+
     public function __construct(
         public readonly Authenticatable $user,
         public readonly AuthenticationLog $log,

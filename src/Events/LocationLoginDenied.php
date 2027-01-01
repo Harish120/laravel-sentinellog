@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Harryes\SentinelLog\Events;
 
 use Harryes\SentinelLog\Models\LocationVerification;
+use Illuminate\Queue\SerializesModels;
 
 /**
  * A user clicked "No, deny this login" for a login from a new location. The
@@ -13,6 +14,8 @@ use Harryes\SentinelLog\Models\LocationVerification;
  */
 class LocationLoginDenied implements SecurityEvent
 {
+    use SerializesModels;
+
     public function __construct(
         public readonly LocationVerification $verification,
     ) {}

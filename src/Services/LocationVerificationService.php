@@ -169,6 +169,12 @@ class LocationVerificationService
                 ->where('authenticatable_id', $record->authenticatable_id)
                 ->delete();
 
+            // And a "remember me" cookie would sign that login straight back in.
+            $user = $record->authenticatable;
+            if ($user instanceof Authenticatable) {
+                $this->sessionTrackingService->endRememberedLogins($user);
+            }
+
             return $record;
         });
 
