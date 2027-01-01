@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Exception;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
 use Harryes\SentinelLog\Events\NewDeviceDetected;
@@ -133,9 +134,9 @@ class LogSuccessfulLogin
             return;
         }
 
-        if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.login', true)) {
-            return;
-        }
+        // The logging switches only decide what is written below. Every
+        // check runs either way.
+        $logging = AuditLog::enabled('login');
 
         if ($this->bruteForceService->isIpBlocked(request()->ip())) {
             $this->signOut($event);
@@ -155,15 +156,17 @@ class LogSuccessfulLogin
             // Auth::login() already completed — log the real reason before calling
             // Auth::logout() so the audit trail shows session_limit_exceeded, not
             // a misleading voluntary 'logout' entry from the Logout event.
-            AuthenticationLog::create([
-                'authenticatable_id'   => $event->user->getKey(),
-                'authenticatable_type' => get_class($event->user),
-                'event_name'           => 'session_limit_exceeded',
-                'ip_address'           => request()->ip(),
-                'user_agent'           => request()->userAgent(),
-                'is_successful'        => false,
-                'event_at'             => now(),
-            ]);
+            if ($logging) {
+                AuthenticationLog::create([
+                    'authenticatable_id'   => $event->user->getKey(),
+                    'authenticatable_type' => get_class($event->user),
+                    'event_name'           => 'session_limit_exceeded',
+                    'ip_address'           => request()->ip(),
+                    'user_agent'           => request()->userAgent(),
+                    'is_successful'        => false,
+                    'event_at'             => now(),
+                ]);
+            }
             $this->signOut($event);
             abort(403, $e->getMessage());
         }
@@ -171,16 +174,24 @@ class LogSuccessfulLogin
         $sessionId = $session !== null ? $session->session_id : session()->getId();
         $deviceInfo  = $this->fingerprintService->generate();
         $deviceToken = $this->fingerprintService->token();
-        $location    = $this->geoService->getLocation(request()->ip());
-
-        // Assess against historical data BEFORE recording this login.
-        // Once the row is inserted the same queries would always find the current
-        // login and produce wrong results (new-device / new-location would never fire).
+        $location    = null;
         $notifyNewDevice = config('sentinel-log.notifications.new_device.enabled', false);
-        $isNewDevice     = $this->fingerprintService->isNewDevice($event->user, $deviceToken);
+        $isNewDevice = $isNewLocation = false;
 
-        $isNewLocation = config('sentinel-log.location_verification.enabled', true)
-            && $this->locationVerificationService->isNewLocation($event->user, $location);
+        // New-device and new-location checks compare this login with the
+        // logged ones, so they need login logging. Without it the login would
+        // never be recorded, and the same "new" place would alert every time.
+        if ($logging) {
+            $location = $this->geoService->getLocation(request()->ip());
+
+            // Assess against historical data BEFORE recording this login.
+            // Once the row is inserted the same queries would always find the current
+            // login and produce wrong results (new-device / new-location would never fire).
+            $isNewDevice = $this->fingerprintService->isNewDevice($event->user, $deviceToken);
+
+            $isNewLocation = config('sentinel-log.location_verification.enabled', true)
+                && $this->locationVerificationService->isNewLocation($event->user, $location);
+        }
 
         // Geo-fence check must run BEFORE recording the login — otherwise a blocked
         // user gets a is_successful = true audit entry before the abort fires.
@@ -191,6 +202,12 @@ class LogSuccessfulLogin
         } catch (HttpException $e) {
             $this->signOut($event);
             throw $e;
+        }
+
+        if (! $logging) {
+            $this->bruteForceService->clearAccountAttempts($event->user, request()->ip());
+
+            return;
         }
 
         $log = AuthenticationLog::create([

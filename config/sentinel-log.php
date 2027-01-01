@@ -3,6 +3,11 @@
 declare(strict_types=1);
 
 return [
+    // Writing the authentication log: `enabled` for all of it, `events` for
+    // login, logout and failed-login entries. These only decide what is
+    // written. Brute force protection, the geo-fence, session tracking and
+    // the other protections have their own switches below and keep working
+    // with logging off.
     'enabled' => env('SENTINEL_LOG_ENABLED', true),
     'events' => [
         'login' => true,

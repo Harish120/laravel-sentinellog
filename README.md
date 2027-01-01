@@ -160,6 +160,15 @@ Edit `config/sentinel-log.php` to customize the package. Key options:
     'table_name' => 'authentication_logs',
 ```
 
+`enabled` and `events` control writing the authentication log, nothing else. Brute force protection, IP blocks, the geo-fence, session tracking and limits, and the password-change sign-out keep working with them off; each has its own switch.
+
+A few features learn from the log, so they need it:
+
+- New-device alerts, new-location verification and the `NewDeviceDetected` event compare each login with the logged ones, so they need `enabled` and `events.login`. With login logging off they don't run.
+- Browsers that have signed in before are exempt from the [per-account lock](#brute-force-protection). They're recognised from logged logins, so with login logging off every browser waits for the lock to end.
+- The failed-login alert counts logged failures, so it needs `events.failed`.
+- A suspected session hijacking is always logged, because the `SessionHijacked` event and its alert carry the log entry.
+
 ### Notifications
 ```php
     'new_device'        => ['enabled' => true, 'channels' => ['mail'], 'threshold' => 1],

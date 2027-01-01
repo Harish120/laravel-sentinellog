@@ -30,6 +30,8 @@ What changes for your users:
 
 If your app already calls `revokeOtherSessions()` after a password change, you can remove that call; keeping it does no harm. To keep the old behaviour, set `SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=false` and `SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED=false`.
 
+If you turned logging off (`SENTINEL_LOG_ENABLED=false`, `events.failed` or `events.login` false), the protections now run anyway: brute force protection, IP blocks, the geo-fence, session tracking and `sessions.max_active`. Before, those switches silently turned them off. If you used `SENTINEL_LOG_ENABLED=false` to switch the whole package off, also turn off what you don't want: `brute_force.enabled`, `geo_fencing.enabled`, `sessions.enabled`.
+
 Brute force protection:
 
 - An IP that reaches `ip_threshold` is now blocked for 15 minutes at first, not 24 hours. Each new block doubles, up to `block_duration`. For the old flat block, set `block_minutes` to `block_duration` × 60.

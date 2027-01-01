@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Services;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
 use Harryes\SentinelLog\Events\RecoveryCodeUsed;
 use Harryes\SentinelLog\Support\SecurityEvents;
@@ -409,7 +410,7 @@ class TwoFactorAuthenticationService
 
     protected function audit(Authenticatable $user, string $event, bool $successful): void
     {
-        if (! config('sentinel-log.enabled', true)) {
+        if (! AuditLog::enabled()) {
             return;
         }
 

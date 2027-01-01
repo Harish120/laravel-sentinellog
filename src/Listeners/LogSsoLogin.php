@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Listeners\Concerns\EndsLogin;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\BruteForceProtectionService;
@@ -12,6 +13,7 @@ use Harryes\SentinelLog\Services\GeolocationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\SsoAuthenticationService;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class LogSsoLogin
@@ -78,6 +80,15 @@ class LogSsoLogin
 
         $sessionId = $session !== null ? $session->session_id : session()->getId();
 
+        if (AuditLog::enabled('login')) {
+            $this->record($user, $sessionId);
+        }
+
+        $this->bruteForceService->clearAccountAttempts($event->user, request()->ip());
+    }
+
+    private function record(Authenticatable $user, string $sessionId): void
+    {
         AuthenticationLog::create([
             'authenticatable_id'   => $user->getAuthIdentifier(),
             'authenticatable_type' => get_class($user),
@@ -90,7 +101,5 @@ class LogSsoLogin
             'is_successful'        => true,
             'event_at'             => now(),
         ]);
-
-        $this->bruteForceService->clearAccountAttempts($event->user, request()->ip());
     }
 }
