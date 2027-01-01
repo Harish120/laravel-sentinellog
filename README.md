@@ -165,6 +165,7 @@ Edit `config/sentinel-log.php` to customize the package. Key options:
     'new_device'        => ['enabled' => true, 'channels' => ['mail'], 'threshold' => 1],
     'failed_attempt'    => ['enabled' => true, 'channels' => ['mail'], 'threshold' => 3, 'window' => 60],
     'session_hijacking' => ['enabled' => true, 'channels' => ['mail']],
+    'password_changed'  => ['enabled' => true, 'channels' => ['mail']],
 ```
 
 To also persist notifications to the database, add `'database'` to the channels array for any notification. Your `users` table must have the `notifications` table from `php artisan notifications:table`.
@@ -274,6 +275,7 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
         'touch_interval' => 60,   // seconds between last_activity writes per session
         'device_binding' => true,     // detect stolen session cookies on every request
         'binding_action' => 'logout', // or 'notify' to alert without logging out
+        'end_on_password_change' => true, // sign out other devices when the password changes
     ],
 ```
 
@@ -314,7 +316,21 @@ Each session has `device` (e.g. "Firefox on MacOS"), `ip_address`, `location`, `
 - `revokeOtherSessions()` keeps every login in the current browser.
 - Both also end the user's "remember me" logins, so a signed-out device can't sign itself back in with its remember-me cookie. Open sessions carry on, the current one included, but no device is remembered once its session ends. `revokeOtherSessions()` does this even when no session was open elsewhere, because an idle remembered device has no session to list.
 - Consider Laravel's `password.confirm` middleware on these routes, as above, so someone at an unlocked computer can't sign the owner out of everything.
-- If a user thinks someone else got in, the fix is to **change their password**. That ends trusted devices by itself; follow it with `revokeOtherSessions()` to end the other sessions and remember-me logins.
+- If a user thinks someone else got in, the fix is to **change their password**. That signs out every other device, as described below.
+
+#### When the password changes
+
+With `end_on_password_change` on (the default), a password change signs the user out everywhere else:
+
+- The browser that changed the password stays signed in. Every other session, and every "remember me" login, is signed out on its next request.
+- A password reset (Laravel's `PasswordReset` event) signs out every session, because the user wasn't signed in when they reset it.
+- The user gets a "Your password was changed" alert (`notifications.password_changed`), a `password_changed` audit log entry is written, and the `PasswordChanged` event fires. The alert is sent once per change.
+- Your app doesn't need to call anything. The `TrackSessionActivity` middleware notices the new password at the end of the request that changed it. If you change passwords outside a web request, for example in a console command, call `SessionTrackingService::passwordChanged($user)` yourself.
+- Sessions only store an HMAC of the password hash, never the hash itself.
+- Sessions that were open before you upgraded are kept; they are checked from their next request on.
+- When Laravel rehashes a password on login (for example after you raise the bcrypt rounds), that counts as a change too, and other devices are signed out.
+
+Set `end_on_password_change` to `false` (or `SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=false`) to keep other sessions. The alert is still sent unless you turn it off.
 
 ### Brute Force Protection
 ```php
@@ -409,6 +425,8 @@ Add these to `.env`:
     SENTINEL_LOG_GEO_FENCING_ENABLED=true
     SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES="United States,Canada"
     SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED=true
+    SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=true
+    SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED=true
     SENTINEL_LOG_SLACK_WEBHOOK_URL=
     SENTINEL_LOG_DISCORD_WEBHOOK_URL=
     SENTINEL_LOG_TEAMS_WEBHOOK_URL=
@@ -656,6 +674,7 @@ SentinelLog dispatches Laravel events, so your app can react in its own way: pos
 | `SessionHijacked` | A session seems to be used from another browser | `user`, `log`, `reason` |
 | `LocationLoginDenied` | A user clicks "deny this login" in a new-location email | `verification` |
 | `DeviceTrusted` | A user trusts a browser to skip the 2FA challenge | `user`, `device` |
+| `PasswordChanged` | A user's password changes or is reset (once per change) | `user` |
 
 All of them are in the `Harryes\SentinelLog\Events` namespace and implement the `SecurityEvent` interface, so you can listen for that to get every one:
 

@@ -10,6 +10,7 @@ use Harryes\SentinelLog\Channels\SlackWebhookChannel;
 use Harryes\SentinelLog\Channels\TeamsWebhookChannel;
 use Harryes\SentinelLog\Channels\TelegramWebhookChannel;
 use Harryes\SentinelLog\Http\Controllers\LocationVerificationController;
+use Harryes\SentinelLog\Listeners\EndSessionsOnPasswordReset;
 use Harryes\SentinelLog\Listeners\LogFailedLogin;
 use Harryes\SentinelLog\Listeners\LogSsoLogin;
 use Harryes\SentinelLog\Listeners\LogSuccessfulLogin;
@@ -22,6 +23,7 @@ use Harryes\SentinelLog\Middleware\TrackSessionActivity;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
@@ -53,6 +55,7 @@ class SentinelLogServiceProvider extends ServiceProvider
         Event::listen(Login::class, LogSuccessfulLogin::class);
         Event::listen(Logout::class, LogSuccessfulLogout::class);
         Event::listen(Failed::class, LogFailedLogin::class);
+        Event::listen(PasswordReset::class, EndSessionsOnPasswordReset::class);
 
         // Always register aliases — both middleware self-guard when their feature
         // is disabled, so registering unconditionally is safe. Conditional registration

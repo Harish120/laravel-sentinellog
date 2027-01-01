@@ -1,5 +1,28 @@
 # Upgrade Guide
 
+## To 1.6.0 from 1.5.x
+
+No migrations. If you published the config, add these (the defaults apply when they're missing):
+
+```php
+'sessions' => [
+    // ...
+    'end_on_password_change' => env('SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE', true),
+],
+
+'notifications' => [
+    // ...
+    'password_changed' => ['enabled' => env('SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED', true), 'channels' => ['mail']],
+],
+```
+
+What changes for your users:
+
+- Changing their password signs them out on their other devices, including "remember me" logins. The browser they changed it in stays signed in. A password reset signs them out everywhere.
+- They get a "Your password was changed" email.
+
+If your app already calls `revokeOtherSessions()` after a password change, you can remove that call; keeping it does no harm. To keep the old behaviour, set `SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=false` and `SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED=false`.
+
 ## To 1.5.0 from 1.4.x
 
 Run `php artisan migrate`. It adds the `sentinel_trusted_devices` table.

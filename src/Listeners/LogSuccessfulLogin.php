@@ -19,6 +19,9 @@ use Harryes\SentinelLog\Services\LocationVerificationService;
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Recaller;
+use Illuminate\Auth\SessionGuard;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Notifications\Notification as BaseNotification;
 use Illuminate\Support\Facades\Notification;
@@ -75,8 +78,61 @@ class LogSuccessfulLogin
         }
     }
 
+    /**
+     * Whether this login came from a "remember me" cookie created before the
+     * user's password last changed. The cookie carries the password hash it
+     * was made with (raw, or as an HMAC on newer Laravel). Laravel 13 refuses
+     * such a cookie itself; earlier versions sign the browser straight in.
+     */
+    private function rememberCookieOutdated(Login $event): bool
+    {
+        if (! config('sentinel-log.sessions.end_on_password_change', true)) {
+            return false;
+        }
+
+        $guard = Auth::guard($event->guard);
+
+        if (! $guard instanceof SessionGuard || ! $guard->viaRemember()) {
+            return false;
+        }
+
+        $cookie = request()->cookies->get($guard->getRecallerName());
+        $recaller = is_string($cookie) ? new Recaller($cookie) : null;
+
+        if ($recaller === null || ! $recaller->valid()) {
+            return false; // not a cookie the guard would have accepted
+        }
+
+        $password = (string) $event->user->getAuthPassword();
+        $carried  = $recaller->hash();
+
+        $hmac = $this->cookiePasswordHash($guard, $password);
+
+        return ! hash_equals($password, $carried)
+            && ! ($hmac !== null && hash_equals($hmac, $carried));
+    }
+
+    /**
+     * The password hash as the guard writes it into a "remember me" cookie on
+     * Laravel versions that HMAC it (hashPasswordForCookie). Older versions
+     * write the raw hash, and this returns null.
+     */
+    private function cookiePasswordHash(object $guard, string $password): ?string
+    {
+        return method_exists($guard, 'hashPasswordForCookie') ? $guard->hashPasswordForCookie($password) : null;
+    }
+
     private function process(Login $event): void
     {
+        // A security check, so it runs whatever the logging switches say.
+        // Signing out here leaves this request a guest: the app's normal
+        // handling sends them to the login page.
+        if ($this->rememberCookieOutdated($event)) {
+            $this->signOut($event);
+
+            return;
+        }
+
         if (! config('sentinel-log.enabled', true) || ! config('sentinel-log.events.login', true)) {
             return;
         }

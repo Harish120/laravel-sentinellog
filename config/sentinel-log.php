@@ -34,6 +34,12 @@ return [
             'enabled' => env('SENTINEL_LOG_NOTIFY_HIJACKING', true),
             'channels' => ['mail'],
         ],
+        // "Your password was changed": sent when a signed-in user changes
+        // their password, and after a password reset.
+        'password_changed' => [
+            'enabled' => env('SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED', true),
+            'channels' => ['mail'],
+        ],
     ],
     'two_factor' => [
         'enabled'      => env('SENTINEL_LOG_2FA_ENABLED', false),
@@ -74,6 +80,11 @@ return [
         // alerts the user; 'notify' only alerts. Either way it is logged as
         // `hijacking_detected`, once per session.
         'binding_action' => env('SENTINEL_LOG_SESSIONS_BINDING_ACTION', 'logout'),
+        // When a user's password changes, sign out their other sessions and
+        // "remember me" devices. The session that changed it stays signed in.
+        // A password reset ("forgot password") signs out every session.
+        // Sessions are checked by the TrackSessionActivity middleware.
+        'end_on_password_change' => env('SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE', true),
     ],
     'brute_force' => [
         'enabled' => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),
