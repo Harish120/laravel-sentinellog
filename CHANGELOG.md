@@ -2,6 +2,19 @@
 
 Notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). For versions before 1.2.0, see the [GitHub releases](https://github.com/Harish120/laravel-sentinellog/releases).
 
+## [Unreleased]
+
+### Security
+
+- **A password change now signs out every other device.** Before, changing a password left other sessions and "remember me" logins signed in, so someone who had got into the account stayed in. Now the browser that changed the password stays signed in and every other session and remember-me login is signed out on its next request. A password reset signs out all of them. Turn it off with `sessions.end_on_password_change`.
+- **Outdated remember-me cookies are refused on Laravel 10–12.** Those versions don't check the password in the remember-me cookie, so a cookie from before a password change still signed the user in. Laravel 13 already refuses them.
+
+### Added
+
+- "Your password was changed" alert (`notifications.password_changed`), on every notification channel.
+- `PasswordChanged` event and `password_changed` audit log entry.
+- `SessionTrackingService::passwordChanged()` for password changes made outside a web request.
+
 ## [1.5.0] - 2027-01-01
 
 ### Added

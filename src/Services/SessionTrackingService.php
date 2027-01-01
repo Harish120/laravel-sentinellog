@@ -7,9 +7,11 @@ namespace Harryes\SentinelLog\Services;
 use Carbon\CarbonInterface;
 use Exception;
 use Harryes\SentinelLog\Support\SecurityEvents;
+use Harryes\SentinelLog\Events\PasswordChanged;
 use Harryes\SentinelLog\Events\SessionHijacked;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\SentinelSession;
+use Harryes\SentinelLog\Notifications\PasswordChangedAlert;
 use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Harryes\SentinelLog\Support\SessionReference;
@@ -21,6 +23,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use Throwable;
 
 class SessionTrackingService
 {
@@ -59,6 +62,14 @@ class SessionTrackingService
      * not have reached the browser yet.
      */
     public const BINDING_CONFIRMED_KEY = 'sentinel_log.device_binding_confirmed';
+
+    /**
+     * Session data key mapping each guard to an HMAC of the password hash its
+     * user had when this session last checked it. When the user's password
+     * changes, sessions still holding the old value are signed out. Only the
+     * HMAC is kept, so the session store never holds the password hash.
+     */
+    public const PASSWORD_KEY = 'sentinel_log.password';
 
     protected Request $request;
 
@@ -132,6 +143,7 @@ class SessionTrackingService
 
         $session->put(self::TRACKED_KEY, [$guard => $sessionId] + $this->trackedLogins());
         $session->put(self::TOUCHED_KEY, now()->getTimestamp());
+        $this->rememberPassword($authenticatable, $guard);
 
         // The raw token: $fingerprint only carries its hash, for storage.
         $token = $this->fingerprintService->token();
@@ -201,9 +213,92 @@ class SessionTrackingService
         unset($tracked[$guard]);
 
         if ($tracked === []) {
-            session()->forget([self::TRACKED_KEY, self::TOUCHED_KEY, self::BINDING_KEY, self::BINDING_CONFIRMED_KEY]);
+            session()->forget([self::TRACKED_KEY, self::TOUCHED_KEY, self::BINDING_KEY, self::BINDING_CONFIRMED_KEY, self::PASSWORD_KEY]);
         } else {
             session()->put(self::TRACKED_KEY, $tracked);
+            session()->put(self::PASSWORD_KEY, array_diff_key((array) session()->get(self::PASSWORD_KEY, []), [$guard => true]));
+        }
+    }
+
+    /**
+     * An HMAC of the user's current password hash, keyed with the app key.
+     * It changes whenever the password does, and can't be turned back into
+     * the hash.
+     */
+    public function passwordFingerprint(Authenticatable $user): string
+    {
+        return hash_hmac('sha256', (string) $user->getAuthPassword(), (string) config('app.key'));
+    }
+
+    /**
+     * The password fingerprint this session holds for a guard, or null for a
+     * session that signed in before fingerprints were kept.
+     */
+    public function rememberedPassword(string $guard): ?string
+    {
+        $stored = ((array) session()->get(self::PASSWORD_KEY, []))[$guard] ?? null;
+
+        return is_string($stored) && $stored !== '' ? $stored : null;
+    }
+
+    /**
+     * Record the user's current password fingerprint for a guard in this session.
+     */
+    public function rememberPassword(Authenticatable $user, ?string $guard = null): void
+    {
+        session()->put(
+            self::PASSWORD_KEY,
+            [$this->guardName($guard) => $this->passwordFingerprint($user)] + (array) session()->get(self::PASSWORD_KEY, [])
+        );
+    }
+
+    /**
+     * Respond to a password change: sign out every session and "remember me"
+     * device except this browser's, log it, dispatch PasswordChanged and tell
+     * the user. Handles each change once, however many times it is reported
+     * (e.g. the app fires PasswordReset and the middleware also notices).
+     */
+    public function passwordChanged(Authenticatable $user): void
+    {
+        $once = 'sentinel_password_changed_' . hash('sha256', get_class($user) . '|' . $user->getAuthIdentifier() . '|' . $this->passwordFingerprint($user));
+
+        if (! Cache::add($once, true, now()->addHour())) {
+            return;
+        }
+
+        $signOut = (bool) config('sentinel-log.sessions.end_on_password_change', true);
+
+        if ($signOut) {
+            $this->revokeOtherSessions($user);
+        }
+
+        if (config('sentinel-log.enabled', true)) {
+            AuthenticationLog::create([
+                'authenticatable_id'   => $user->getAuthIdentifier(),
+                'authenticatable_type' => get_class($user),
+                'event_name'           => 'password_changed',
+                'ip_address'           => $this->request->ip(),
+                'user_agent'           => $this->request->userAgent(),
+                'device_info'          => $this->fingerprintService->describe($this->request),
+                'is_successful'        => true,
+                'event_at'             => now(),
+            ]);
+        }
+
+        SecurityEvents::dispatch(new PasswordChanged($user));
+
+        if (config('sentinel-log.notifications.password_changed.enabled', true)) {
+            try {
+                Notification::send($user, new PasswordChangedAlert(
+                    $this->request->ip(),
+                    $this->fingerprintService->describe($this->request),
+                    now()->toDateTimeString(),
+                    $signOut,
+                ));
+            } catch (Throwable $e) {
+                // A mail outage must not undo the sign-outs above.
+                report($e);
+            }
         }
     }
 

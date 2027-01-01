@@ -19,6 +19,10 @@ use Illuminate\Http\Request;
  *  - Detects hijacking on every request, not only at login. Each session is
  *    bound to the device cookie it logged in with; a session cookie replayed
  *    from another browser is reported and, by default, revoked.
+ *  - Ends sessions left behind by a password change. A session still holding
+ *    the old password is signed out on its next request. When the password
+ *    changes during a request, that session stays signed in and every other
+ *    session and "remember me" device is signed out.
  *  - Refreshes last_activity at most once per `sessions.touch_interval`
  *    seconds, so active sessions keep counting toward `max_active` and
  *    idle ones age out instead of holding a slot forever.
@@ -49,6 +53,15 @@ class TrackSessionActivity
 
         $this->enforceDeviceBinding($request, array_diff_key($tracked, $ended));
 
+        [$outdated, $checked] = $this->checkPasswords(array_diff_key($tracked, $ended));
+
+        foreach ($outdated as $guard => $trackingId) {
+            // Revoked, not just logged out: every copy of this session cookie
+            // must stop working, including one an attacker holds.
+            $this->sessions->revoke($trackingId);
+            $ended[$guard] = $trackingId;
+        }
+
         $session   = $request->session();
         $interval  = max(0, (int) config('sentinel-log.sessions.touch_interval', 60));
         $lastTouch = (int) $session->get(SessionTrackingService::TOUCHED_KEY, 0);
@@ -68,7 +81,75 @@ class TrackSessionActivity
             $this->endLogins($request, array_keys($ended));
         }
 
-        return $next($request);
+        $response = $next($request);
+
+        $this->noticePasswordChanges(array_diff_key($checked, $ended));
+
+        return $response;
+    }
+
+    /**
+     * Compare each signed-in guard's password with the one this session saw
+     * last. Returns the guards whose password has changed since (their
+     * sessions are outdated) and, for the rest, the fingerprint they hold now.
+     *
+     * @param array<string, string> $tracked guard name => tracking ID
+     *
+     * @return array{0: array<string, string>, 1: array<string, string>} [outdated guard => tracking ID, checked guard => fingerprint]
+     */
+    private function checkPasswords(array $tracked): array
+    {
+        $outdated = [];
+        $checked  = [];
+
+        foreach ($tracked as $guard => $trackingId) {
+            $user = $this->auth->guard($guard)->user();
+
+            if ($user === null) {
+                continue;
+            }
+
+            $current = $this->sessions->passwordFingerprint($user);
+            $stored  = $this->sessions->rememberedPassword($guard);
+
+            if ($stored === null) {
+                // Signed in before this check existed: start from now.
+                $this->sessions->rememberPassword($user, $guard);
+            } elseif (! hash_equals($stored, $current)) {
+                if (config('sentinel-log.sessions.end_on_password_change', true)) {
+                    $outdated[$guard] = $trackingId;
+
+                    continue;
+                }
+
+                $this->sessions->rememberPassword($user, $guard);
+            }
+
+            $checked[$guard] = $current;
+        }
+
+        return [$outdated, $checked];
+    }
+
+    /**
+     * After the request: a guard whose password differs from the start of the
+     * request changed it in this request. This session carries on with the
+     * new password; every other session and remembered device is signed out.
+     *
+     * @param array<string, string> $checked guard name => fingerprint at the start of the request
+     */
+    private function noticePasswordChanges(array $checked): void
+    {
+        foreach ($checked as $guard => $before) {
+            $user = $this->auth->guard($guard)->user();
+
+            if ($user === null || hash_equals($before, $this->sessions->passwordFingerprint($user))) {
+                continue;
+            }
+
+            $this->sessions->rememberPassword($user, $guard);
+            $this->sessions->passwordChanged($user);
+        }
     }
 
     /**
