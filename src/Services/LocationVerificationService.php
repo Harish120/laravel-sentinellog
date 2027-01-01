@@ -8,6 +8,7 @@ use Harryes\SentinelLog\Events\LocationLoginDenied;
 use Harryes\SentinelLog\Support\SecurityEvents;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\LocationVerification;
+use Harryes\SentinelLog\Models\TrustedDevice;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -159,6 +160,16 @@ class LocationVerificationService
             $this->sessionTrackingService->revoke($record->session_id);
 
             $this->invalidateSession($record->session_id);
+
+            // The user says this login wasn't them, so the browser behind it
+            // must not keep skipping 2FA.
+            $deviceToken = $record->device_info['token'] ?? null;
+            if (is_string($deviceToken) && $deviceToken !== '') {
+                TrustedDevice::where('authenticatable_type', $record->authenticatable_type)
+                    ->where('authenticatable_id', $record->authenticatable_id)
+                    ->where('token_hash', $deviceToken)
+                    ->delete();
+            }
 
             return $record;
         });

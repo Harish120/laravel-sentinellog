@@ -6,6 +6,7 @@ namespace Harryes\SentinelLog\Middleware;
 
 use Closure;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
+use Harryes\SentinelLog\Services\TrustedDeviceService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -15,7 +16,8 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 class EnforceTwoFactorAuthentication
 {
     public function __construct(
-        private TwoFactorAuthenticationService $twoFactorService
+        private TwoFactorAuthenticationService $twoFactorService,
+        private ?TrustedDeviceService $trustedDevices = null,
     ) {}
 
     /**
@@ -43,7 +45,12 @@ class EnforceTwoFactorAuthentication
 
         // User has 2FA configured: they must complete the TOTP challenge in this
         // session, and the verification must belong to THIS user.
-        if ($this->twoFactorService->isSetup($user) && ! $this->twoFactorService->upgradeLegacyVerification($user)) {
+        // A browser the user chose to trust passes the challenge by itself.
+        if (
+            $this->twoFactorService->isSetup($user)
+            && ! $this->twoFactorService->upgradeLegacyVerification($user)
+            && ! ($this->trustedDevices ?? app(TrustedDeviceService::class))->passChallenge($user, $request)
+        ) {
             return $this->redirectUnlessOn($request, $next, 'verify_route', 'two-factor.verify');
         }
 

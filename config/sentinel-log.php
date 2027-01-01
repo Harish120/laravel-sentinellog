@@ -46,6 +46,13 @@ return [
         // window passes. Stops brute-forcing the 1,000,000 possible codes.
         'max_attempts'  => env('SENTINEL_LOG_2FA_MAX_ATTEMPTS', 5),
         'decay_minutes' => env('SENTINEL_LOG_2FA_DECAY_MINUTES', 15),
+        // "Remember this device": after passing 2FA, a user can trust their
+        // browser (TrustedDeviceService::trust()) so it skips the challenge
+        // for `days`. Nothing is trusted unless your app calls trust().
+        'trusted_devices' => [
+            'enabled' => env('SENTINEL_LOG_2FA_TRUSTED_DEVICES_ENABLED', true),
+            'days'    => env('SENTINEL_LOG_2FA_TRUSTED_DEVICES_DAYS', 30),
+        ],
     ],
     'sessions' => [
         'enabled' => env('SENTINEL_LOG_SESSIONS_ENABLED', true),
