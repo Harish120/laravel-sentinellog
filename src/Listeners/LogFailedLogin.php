@@ -41,7 +41,7 @@ class LogFailedLogin
         // Already blocked or throttled: the attempt is refused below without
         // writing another row or sending another alert. This caps how many rows
         // (each holding attacker-chosen headers) a flood of attempts can create.
-        if (! $this->bruteForceService->isThrottled($accountKey, (string) request()->ip())) {
+        if (! $this->bruteForceService->isThrottled($accountKey, (string) request()->ip(), $event->user)) {
             // Logging must never decide whether the attempt is counted. If it
             // could throw past this point, anything that breaks it (a bad
             // header, the database, the mail server) would switch throttling off.

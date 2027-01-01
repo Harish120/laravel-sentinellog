@@ -94,11 +94,22 @@ return [
         'threshold' => 5,
         'window' => 15,
         // Failed attempts from one IP across ANY accounts within `window`
-        // minutes before the whole IP is blocked for `block_duration` hours.
-        // Catches password spraying. Kept well above `threshold` so a shared
-        // office or carrier IP is not locked out by a few typos.
+        // minutes before the whole IP is blocked. Catches password spraying.
+        // Kept well above `threshold` so a shared office or carrier IP is not
+        // locked out by a few typos.
         'ip_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_IP_THRESHOLD', 50),
+        // The first block lasts `block_minutes`. Each new block of the same IP
+        // doubles it, up to `block_duration` hours. An IP that stays clean for
+        // `block_duration` hours after a block starts again from the first step.
+        'block_minutes' => env('SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES', 15),
         'block_duration' => 24,
+        // Failed attempts against ONE account from ALL IPs within `window`
+        // minutes. Catches guessing spread across many IPs. The account is
+        // then refused for 1 minute, and each further failure refuses it for
+        // twice as long, up to `account_lock_minutes`. Browsers that have
+        // signed in to the account before can still sign in.
+        'account_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD', 20),
+        'account_lock_minutes' => 15,
         // IPv6 clients usually control a whole /64, so they are counted and
         // blocked per network rather than per address.
         'ipv6_prefix' => 64,

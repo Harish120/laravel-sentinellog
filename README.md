@@ -18,7 +18,7 @@ Without it, that usually means one package for the login log, another for alerts
 - **New location verification**: a sign-in from a new place emails the user a "this wasn't me" link that ends that session.
 
 **It stops attacks**
-- **Brute force protection**: throttles wrong passwords per account + IP, so colleagues on the same network aren't locked out.
+- **Brute force protection**: throttles wrong passwords per account + IP, so colleagues on the same network aren't locked out. Also catches guessing spread over many IPs without letting attackers lock the owner out.
 - **IP blocking**: blocks an IP that fails against many accounts (password spraying).
 - **Geo-fencing**: allows sign-ins only from the countries you list.
 
@@ -339,16 +339,23 @@ Set `end_on_password_change` to `false` (or `SENTINEL_LOG_END_SESSIONS_ON_PASSWO
         'threshold'      => 5,   // failures per account + IP before that account is throttled (429)
         'window'         => 15,  // minutes
         'ip_threshold'   => 50,  // failures per IP across all accounts before the IP is blocked (403)
-        'block_duration' => 24,  // hours
+        'block_minutes'  => 15,  // first IP block; doubles on each repeat
+        'block_duration' => 24,  // hours: the longest IP block
+        'account_threshold'    => 20, // failures per account across all IPs before it is locked (429)
+        'account_lock_minutes' => 15, // the longest account lock
         'ipv6_prefix'    => 64,  // IPv6 clients are counted per network, not per address
         'allowlist'      => [],  // IPs / CIDRs that are never IP-blocked, e.g. ['203.0.113.0/24']
     ],
 ```
 
-There are two layers of protection:
+There are three layers of protection:
 
 - **Per account + IP**: after `threshold` failures against one account from one IP, that account is throttled from that IP for the rest of the window, even if the correct password is then supplied. Other users on the same IP (an office, a university, a mobile carrier) are unaffected, so nobody can lock everyone out by typing junk credentials.
-- **Per IP**: after `ip_threshold` failures across any accounts, the IP is blocked for `block_duration` hours. This catches password spraying. A successful login does **not** reset this counter, so an attacker can't reset it by logging into an account of their own.
+- **Per IP**: after `ip_threshold` failures across any accounts, the IP is blocked. This catches password spraying. The first block lasts `block_minutes`, and each new block of the same IP doubles it, up to `block_duration` hours (15 minutes, 30, 1 hour, 2 hours… by default). An office or carrier IP caught up in one burst is let back in soon, while an IP that keeps attacking is soon blocked for a day. An IP that stays clean for `block_duration` hours after a block starts again from `block_minutes`. A successful login does **not** reset the counter, so an attacker can't reset it by logging into an account of their own. For a flat block, set `block_minutes` to `block_duration` × 60.
+- **Per account, across all IPs**: after `account_threshold` failures against one account within the window, from any number of IPs, the account is locked for 1 minute. Each further failure locks it again for twice as long (2 minutes, 4, 8…), up to `account_lock_minutes`. This catches guessing spread over many IPs (a botnet), which never trips the first two layers: it slows such an attacker to a few guesses an hour. While the account is locked, right and wrong passwords get the same 429, so the lock can't be used to test passwords.
+  - Browsers that have signed in to the account before are never locked, going by the package's device cookie, so an attacker can't lock the owner out of the devices they use. A new browser, or one with cleared cookies, has to wait for the lock to end.
+  - The lock series is forgotten after a day without a new lock.
+  - It applies to allowlisted IPs too, and to usernames that don't exist.
 
 **Use the Redis, Memcached or database cache store in production.** Their counters are atomic. The `file` store's are not, so an attacker sending guesses in parallel can get several more than `threshold` through before the throttle applies.
 
@@ -425,6 +432,8 @@ Add these to `.env`:
     SENTINEL_LOG_GEO_FENCING_ENABLED=true
     SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES="United States,Canada"
     SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED=true
+    SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES=15
+    SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD=20
     SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=true
     SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED=true
     SENTINEL_LOG_SLACK_WEBHOOK_URL=
@@ -633,7 +642,7 @@ View active sessions:
 ```
 
 ### Brute Force & Geo-Fencing
-Attempts are automatically rate-limited, and IPs are blocked after exceeding the threshold. Geo-fencing blocks logins from unallowed countries based on `config/sentinel-log.php`.
+Attempts are automatically rate-limited per account and IP, per IP and per account across IPs (see [Brute Force Protection](#brute-force-protection)). Geo-fencing blocks logins from unallowed countries based on `config/sentinel-log.php`.
 
 ### New Location Verification
 When a user logs in from a city/country they have never used before, SentinelLog automatically sends them a `NewLocationLogin` notification with two action links:
@@ -665,7 +674,7 @@ SentinelLog dispatches Laravel events, so your app can react in its own way: pos
 
 | Event | When | Properties |
 |---|---|---|
-| `AccountThrottled` | An account reaches the failed-login limit from one IP (once per window) | `user` (null for unknown accounts), `ip`, `attempts` |
+| `AccountThrottled` | An account reaches the failed-login limit from one IP (once per window), or across all IPs (`acrossIps` true, once per series of locks) | `user` (null for unknown accounts), `ip`, `attempts`, `acrossIps` |
 | `IpBlocked` | An IP is blocked for password spraying | `ip`, `block` |
 | `GeoFenceBlocked` | A request from a blocked country is refused (once per visitor and window) | `user`, `ip`, `location` |
 | `TwoFactorLockedOut` | Too many wrong 2FA codes (once per lockout) | `user`, `secondsUntilUnlocked` |

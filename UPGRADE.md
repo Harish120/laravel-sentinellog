@@ -14,6 +14,13 @@ No migrations. If you published the config, add these (the defaults apply when t
     // ...
     'password_changed' => ['enabled' => env('SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED', true), 'channels' => ['mail']],
 ],
+
+'brute_force' => [
+    // ...
+    'block_minutes' => env('SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES', 15),
+    'account_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD', 20),
+    'account_lock_minutes' => 15,
+],
 ```
 
 What changes for your users:
@@ -22,6 +29,11 @@ What changes for your users:
 - They get a "Your password was changed" email.
 
 If your app already calls `revokeOtherSessions()` after a password change, you can remove that call; keeping it does no harm. To keep the old behaviour, set `SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=false` and `SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED=false`.
+
+Brute force protection:
+
+- An IP that reaches `ip_threshold` is now blocked for 15 minutes at first, not 24 hours. Each new block doubles, up to `block_duration`. For the old flat block, set `block_minutes` to `block_duration` × 60.
+- An account that gets `account_threshold` failed logins from any number of IPs is locked for a short, growing time, except from browsers that have signed in to it before. This uses the audit log's successful logins, so a user who never signed in with the package installed has no known browser yet.
 
 ## To 1.5.0 from 1.4.x
 

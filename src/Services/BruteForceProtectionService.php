@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
- * Two layers of protection against password guessing:
+ * Three layers of protection against password guessing:
  *
  *  1. Per account + IP throttle (`threshold` failures per `window` minutes).
  *     Exceeding it returns 429 for that account from that IP only. Other users
@@ -25,7 +25,16 @@ use Symfony\Component\HttpFoundation\IpUtils;
  *     attacker cannot lock everyone out by submitting junk credentials.
  *
  *  2. IP-wide block (`ip_threshold` failures across any accounts). Catches
- *     password spraying. Creates a BlockedIp record for `block_duration` hours.
+ *     password spraying. Creates a BlockedIp record for `block_minutes`,
+ *     doubling each time the same IP is blocked again, up to `block_duration`
+ *     hours. A shared IP caught up in one burst is let back in soon.
+ *
+ *  3. Per-account limit across all IPs (`account_threshold` failures per
+ *     `window` minutes). Catches guessing spread over many IPs, which never
+ *     trips the first two. The account is then refused for a minute, and every
+ *     further failure refuses it for twice as long, up to
+ *     `account_lock_minutes`. Browsers that have signed in to the account
+ *     before are exempt, so an attacker can't lock the owner out.
  *
  * IPv6 addresses are grouped by `ipv6_prefix` (default /64) because a single
  * subscriber is usually handed an entire /64 and could otherwise rotate
@@ -104,9 +113,10 @@ class BruteForceProtectionService
             abort(403, 'Your IP has been blocked due to suspicious activity.');
         }
 
-        // Count both layers before deciding, so an already-throttled account
+        // Count every layer before deciding, so an already-throttled account
         // still contributes to the IP-wide spray counter.
         $accountAttempts = $accountKey !== null ? $this->hit($this->accountCacheKey($accountKey, $ip)) : 0;
+        $allIpAttempts = $accountKey !== null ? $this->hit($this->allIpsCacheKey($accountKey)) : 0;
         $ipAttempts = $this->isAllowlisted($ip) ? 0 : $this->hit($this->ipCacheKey($ip));
 
         if ($ipAttempts >= $this->ipThreshold()) {
@@ -116,13 +126,17 @@ class BruteForceProtectionService
                 ['ip_address' => $this->networkKey($ip)],
                 [
                     'blocked_at' => now(),
-                    'expires_at' => now()->addHours((int) config('sentinel-log.brute_force.block_duration', 24)),
+                    'expires_at' => now()->addMinutes($this->nextBlockMinutes($ip)),
                     'reason'     => 'Excessive failed login attempts',
                 ]
             );
             Cache::forget($this->ipCacheKey($ip));
             SecurityEvents::dispatch(new IpBlocked($this->networkKey($ip), $block));
             abort(403, 'Too many login attempts. Your IP is now blocked.');
+        }
+
+        if ($accountKey !== null) {
+            $this->enforceAccountLimit($accountKey, $user, $ip, $allIpAttempts);
         }
 
         if ($accountKey !== null && $accountAttempts >= $this->accountThreshold()) {
@@ -136,6 +150,27 @@ class BruteForceProtectionService
     }
 
     /**
+     * Layer 3. The device lookup only runs once the account is under attack.
+     */
+    private function enforceAccountLimit(string $accountKey, ?Authenticatable $user, string $ip, int $allIpAttempts): void
+    {
+        $locked = $this->accountLockSeconds($accountKey) > 0;
+        $lockNow = ! $locked && ($allIpAttempts >= $this->allIpsThreshold() || $this->accountLocks($accountKey) > 0);
+
+        if ((! $locked && ! $lockNow) || $this->isKnownDevice($user)) {
+            return;
+        }
+
+        // While locked, a wrong password gets the same answer as a right one
+        // would, so a locked account can't be used to test passwords.
+        if ($lockNow && $this->lockAccount($accountKey) === 1) {
+            SecurityEvents::dispatch(new AccountThrottled($user, $ip, $allIpAttempts, acrossIps: true));
+        }
+
+        abort(429, 'Too many login attempts. Please try again later.');
+    }
+
+    /**
      * Whether this account is currently throttled for the given IP.
      * Checked on successful login too, otherwise a throttled attacker would
      * still be let in the moment they guessed the right password.
@@ -146,7 +181,49 @@ class BruteForceProtectionService
             return false;
         }
 
-        return $this->getAccountAttempts($this->accountKey($user), $ip) >= $this->accountThreshold();
+        $accountKey = (string) $this->accountKey($user);
+
+        return $this->getAccountAttempts($accountKey, $ip) >= $this->accountThreshold()
+            || ($this->accountLockSeconds($accountKey) > 0 && ! $this->isKnownDevice($user));
+    }
+
+    /**
+     * How many seconds this account is still refused for, from browsers that
+     * have not signed in to it before. 0 when it isn't locked.
+     */
+    public function accountLockSeconds(string $accountKey): int
+    {
+        if (! config('sentinel-log.brute_force.enabled', true)) {
+            return 0;
+        }
+
+        $until = (int) Cache::get($this->lockCacheKey($accountKey), 0);
+
+        return max(0, $until - now()->getTimestamp());
+    }
+
+    /**
+     * Whether this browser has signed in to the user's account before, going
+     * by its device cookie. The cookie is random and HttpOnly, so an attacker
+     * can't present the owner's.
+     */
+    public function isKnownDevice(?Authenticatable $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        $token = app(DeviceFingerprintService::class)->tokenFrom($this->request);
+
+        if ($token === null) {
+            return false;
+        }
+
+        return AuthenticationLog::where('authenticatable_id', $user->getAuthIdentifier())
+            ->where('authenticatable_type', get_class($user))
+            ->where('is_successful', true)
+            ->whereIn('device_info->token', [DeviceFingerprintService::hashToken($token), $token])
+            ->exists();
     }
 
     /**
@@ -156,7 +233,7 @@ class BruteForceProtectionService
      * already been recorded up to the threshold, and logging every one would
      * let an attacker grow the table as fast as they can send requests.
      */
-    public function isThrottled(?string $accountKey, string $ip): bool
+    public function isThrottled(?string $accountKey, string $ip, ?Authenticatable $user = null): bool
     {
         if (! config('sentinel-log.brute_force.enabled', true)) {
             return false;
@@ -166,7 +243,12 @@ class BruteForceProtectionService
             return true;
         }
 
-        return $accountKey !== null && $this->getAccountAttempts($accountKey, $ip) >= $this->accountThreshold();
+        if ($accountKey === null) {
+            return false;
+        }
+
+        return $this->getAccountAttempts($accountKey, $ip) >= $this->accountThreshold()
+            || ($this->accountLockSeconds($accountKey) > 0 && ! $this->isKnownDevice($user));
     }
 
     /**
@@ -351,6 +433,66 @@ class BruteForceProtectionService
     protected function hit(string $key): int
     {
         return AttemptCounter::hit($key, max(1, (int) config('sentinel-log.brute_force.window', 15)) * 60);
+    }
+
+    /**
+     * How long to block this IP now: `block_minutes` the first time, doubling
+     * with every block since it last stayed clean for `block_duration` hours.
+     */
+    protected function nextBlockMinutes(string $ip): int
+    {
+        $key = 'sentinel_brute_force_blocks_' . $this->networkKey($ip);
+        $first = max(1, (int) config('sentinel-log.brute_force.block_minutes', 15));
+        $cap = max(1, (int) config('sentinel-log.brute_force.block_duration', 24)) * 60;
+
+        $blocks = (int) Cache::get($key, 0) + 1;
+        $minutes = (int) min($cap, $first * 2 ** min($blocks - 1, 20));
+
+        Cache::put($key, $blocks, now()->addMinutes($minutes + $cap));
+
+        return max(1, min($cap, $minutes));
+    }
+
+    /**
+     * Lock the account for the next step (1 minute, then doubling up to
+     * `account_lock_minutes`) and return which lock in the series this is.
+     */
+    protected function lockAccount(string $accountKey): int
+    {
+        $locks = $this->accountLocks($accountKey) + 1;
+        $cap = max(1, (int) config('sentinel-log.brute_force.account_lock_minutes', 15)) * 60;
+        $seconds = (int) min($cap, 60 * 2 ** min($locks - 1, 20));
+
+        Cache::put($this->lockCacheKey($accountKey), now()->getTimestamp() + $seconds, $seconds);
+        // Forgotten after a day without a new lock, so the series starts over.
+        Cache::put($this->locksCacheKey($accountKey), $locks, now()->addDay());
+
+        return $locks;
+    }
+
+    protected function accountLocks(string $accountKey): int
+    {
+        return (int) Cache::get($this->locksCacheKey($accountKey), 0);
+    }
+
+    protected function allIpsThreshold(): int
+    {
+        return max(1, (int) config('sentinel-log.brute_force.account_threshold', 20));
+    }
+
+    protected function allIpsCacheKey(string $accountKey): string
+    {
+        return 'sentinel_brute_force_acct_all_' . hash('sha256', $accountKey);
+    }
+
+    protected function lockCacheKey(string $accountKey): string
+    {
+        return 'sentinel_brute_force_acct_lock_' . hash('sha256', $accountKey);
+    }
+
+    protected function locksCacheKey(string $accountKey): string
+    {
+        return 'sentinel_brute_force_acct_locks_' . hash('sha256', $accountKey);
     }
 
     protected function accountThreshold(): int

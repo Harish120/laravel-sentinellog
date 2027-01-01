@@ -7,10 +7,13 @@ Notable changes to this package. The format follows [Keep a Changelog](https://k
 ### Security
 
 - **A password change now signs out every other device.** Before, changing a password left other sessions and "remember me" logins signed in, so someone who had got into the account stayed in. Now the browser that changed the password stays signed in and every other session and remember-me login is signed out on its next request. A password reset signs out all of them. Turn it off with `sessions.end_on_password_change`.
+- **Guessing one account's password from many IPs is now limited.** The limits were per IP, so a botnet could try `threshold` − 1 passwords from every IP it had. Now, after `account_threshold` (20) failures against one account from any IPs, the account is locked for 1 minute, and each further failure doubles the lock, up to `account_lock_minutes` (15). Browsers that have signed in to the account before are never locked, so attackers can't lock the owner out.
+- **IP blocks now grow instead of lasting 24 hours at once.** The first block lasts `block_minutes` (15) and doubles with each new block of the same IP, up to `block_duration` hours. A shared office or carrier IP caught up in one burst is no longer locked out for a day.
 - **Outdated remember-me cookies are refused on Laravel 10–12.** Those versions don't check the password in the remember-me cookie, so a cookie from before a password change still signed the user in. Laravel 13 already refuses them.
 
 ### Added
 
+- `AccountThrottled` has a new `acrossIps` property.
 - "Your password was changed" alert (`notifications.password_changed`), on every notification channel.
 - `PasswordChanged` event and `password_changed` audit log entry.
 - `SessionTrackingService::passwordChanged()` for password changes made outside a web request.
