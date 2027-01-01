@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog;
 
+use Illuminate\Foundation\Http\Kernel as FoundationHttpKernel;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Harryes\SentinelLog\Listeners\EndOtherSessionsOnDeviceLogout;
+use Illuminate\Auth\Events\OtherDeviceLogout;
 use Harryes\SentinelLog\Channels\CustomWebhookChannel;
 use Harryes\SentinelLog\Channels\DiscordWebhookChannel;
 use Harryes\SentinelLog\Channels\SlackWebhookChannel;
@@ -56,6 +60,7 @@ class SentinelLogServiceProvider extends ServiceProvider
         Event::listen(Logout::class, LogSuccessfulLogout::class);
         Event::listen(Failed::class, LogFailedLogin::class);
         Event::listen(PasswordReset::class, EndSessionsOnPasswordReset::class);
+        Event::listen(OtherDeviceLogout::class, EndOtherSessionsOnDeviceLogout::class);
 
         // Always register aliases — both middleware self-guard when their feature
         // is disabled, so registering unconditionally is safe. Conditional registration
@@ -65,12 +70,14 @@ class SentinelLogServiceProvider extends ServiceProvider
         Route::aliasMiddleware('sentinel-log.geofence', EnforceGeoFencing::class);
         Route::aliasMiddleware('sentinel-log.sessions', TrackSessionActivity::class);
 
-        // Session revocation ("deny this login") and idle-session expiry only
-        // work if this runs on authenticated requests, so it is added to the web
-        // group by default. Set sessions.track_activity to false to apply the
-        // 'sentinel-log.sessions' alias to routes yourself.
+        // Session revocation ("deny this login"), the password-change sign-out
+        // and idle-session expiry only work if this runs on authenticated
+        // requests, so it is added to the web group, and to the api group for
+        // SPAs that sign in with session cookies (Sanctum). Token requests have
+        // no session and pass straight through. Set sessions.track_activity to
+        // false to apply the 'sentinel-log.sessions' alias to routes yourself.
         if (config('sentinel-log.sessions.enabled', true) && config('sentinel-log.sessions.track_activity', true)) {
-            $this->app['router']->pushMiddlewareToGroup('web', TrackSessionActivity::class);
+            $this->addToMiddlewareGroups(TrackSessionActivity::class, ['web', 'api']);
         }
 
         // These are all optional notification channels. Registering the drivers
@@ -97,6 +104,39 @@ class SentinelLogServiceProvider extends ServiceProvider
                 Route::post('deny/{token}', [LocationVerificationController::class, 'deny'])
                     ->name('sentinel-log.location.deny.confirm');
             });
+        }
+    }
+
+    /**
+     * Add the middleware through the HTTP kernel, not just the router. The
+     * kernel keeps its own copy of the groups and copies it over the router's
+     * whenever its middleware changes, which other packages do while booting
+     * (Sanctum does). Anything added only to the router would be dropped.
+     *
+     * @param list<string> $groups
+     */
+    private function addToMiddlewareGroups(string $middleware, array $groups): void
+    {
+        $this->appendToGroups($this->app->make(HttpKernel::class), $middleware, $groups);
+    }
+
+    /**
+     * @param list<string> $groups
+     */
+    private function appendToGroups(object $kernel, string $middleware, array $groups): void
+    {
+        foreach ($groups as $group) {
+            if ($kernel instanceof FoundationHttpKernel) {
+                if (array_key_exists($group, $kernel->getMiddlewareGroups())) {
+                    $kernel->appendMiddlewareToGroup($group, $middleware);
+                }
+
+                continue;
+            }
+
+            if (array_key_exists($group, $this->app['router']->getMiddlewareGroups())) {
+                $this->app['router']->pushMiddlewareToGroup($group, $middleware);
+            }
         }
     }
 }

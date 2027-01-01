@@ -27,6 +27,8 @@ A security release from an OWASP-based audit. Run `php artisan migrate` and read
 
 ### Fixed
 
+- **In apps with Sanctum (and other packages that change middleware while booting), the session middleware was silently dropped from the `web` group.** Laravel's HTTP kernel copies its own groups over the router's whenever its middleware changes, and Sanctum changes it while booting. Session revocation, "deny this login", stolen-cookie detection and the password-change sign-out didn't run. The middleware is now added through the kernel. It is also added to the `api` group, so SPAs signed in with Sanctum's session cookies are covered; token requests have no session and pass straight through.
+- Laravel's `Auth::logoutOtherDevices()` (Jetstream's "Log Out Other Browser Sessions") re-hashes the same password. It was about to be reported as a password change, with an alert; it now signs out the other devices quietly.
 - `php artisan migrate` no longer fails in apps that use Laravel Fortify (Jetstream and the starter kits too): the package leaves the `two_factor_secret` column to Fortify's migration when Fortify is installed.
 - A failed login no longer checks the blocked-IP table twice.
 

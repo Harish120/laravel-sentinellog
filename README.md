@@ -357,7 +357,10 @@ With `end_on_password_change` on (the default), a password change signs the user
 - The browser that changed the password stays signed in. Every other session, and every "remember me" login, is signed out on its next request.
 - A password reset (Laravel's `PasswordReset` event) signs out every session, because the user wasn't signed in when they reset it.
 - The user gets a "Your password was changed" alert (`notifications.password_changed`), a `password_changed` audit log entry is written, and the `PasswordChanged` event fires. The alert is sent once per change.
-- Your app doesn't need to call anything. The `TrackSessionActivity` middleware notices the new password at the end of the request that changed it. If you change passwords outside a web request, for example in a console command, call `SessionTrackingService::passwordChanged($user)` yourself.
+- Your app doesn't need to call anything when users change their own password in the browser, or in an SPA signed in with Sanctum's session cookies. The `TrackSessionActivity` middleware notices the new password at the end of the request that changed it.
+- A password changed anywhere else (an API request with a token, an admin changing someone's password, a console command) still signs that user's sessions out on their next request. To send the alert and write the log entry, call `SessionTrackingService::passwordChanged($user)` after saving it.
+- Laravel's `Auth::logoutOtherDevices()` (Jetstream's "Log Out Other Browser Sessions") re-hashes the same password. It is not reported as a change; the package signs out the other devices, "remember me" included, with no alert.
+- API tokens (Sanctum personal access tokens, Passport) aren't sessions, so they keep working after a password change. Delete them in your password change flow if they should stop, e.g. `$user->tokens()->delete()`.
 - Sessions only store an HMAC of the password hash, never the hash itself.
 - Sessions that were open before you upgraded are kept; they are checked from their next request on.
 - When Laravel rehashes a password on login (for example after you raise the bcrypt rounds), that counts as a change too, and other devices are signed out.
@@ -389,7 +392,7 @@ There are three layers of protection:
   - The lock series is forgotten after a day without a new lock.
   - It applies to allowlisted IPs too, and to usernames that don't exist.
 
-**Use the Redis, Memcached or database cache store in production.** Their counters are atomic. The `file` store's are not, so an attacker sending guesses in parallel can get several more than `threshold` through before the throttle applies.
+**Use the Redis, Memcached or database cache store in production.** Their counters are atomic. The `array` and `null` stores keep nothing between requests, so the limits never trigger. The `file` store's counters are not atomic, so an attacker sending guesses in parallel can get several more than `threshold` through before the throttle applies.
 
 > **Behind a load balancer, CDN or reverse proxy?** Brute force protection, geo-fencing and the audit log all rely on `$request->ip()`. You **must** configure Laravel's [trusted proxies](https://laravel.com/docs/requests#configuring-trusted-proxies) correctly:
 > - **Not configured:** every visitor appears to come from the proxy's IP. All users then share one counter, and a handful of failed logins can block the whole site.

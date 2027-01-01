@@ -184,6 +184,15 @@ it('adds the activity middleware to the web group', function () {
     expect(app('router')->getMiddlewareGroups()['web'] ?? [])->toContain(TrackSessionActivity::class);
 });
 
+it('keeps the activity middleware when another package changes the middleware after boot', function () {
+    // Sanctum does this while booting. The HTTP kernel then copies its own
+    // groups over the router's, dropping anything added to the router only.
+    app(\Illuminate\Contracts\Http\Kernel::class)->prependToMiddlewarePriority('Some\\Other\\Middleware');
+
+    expect(app('router')->getMiddlewareGroups()['web'] ?? [])->toContain(TrackSessionActivity::class)
+        ->and(app('router')->getMiddlewareGroups()['api'] ?? [])->toContain(TrackSessionActivity::class);
+});
+
 it('has no session limit by default', function (mixed $limit) {
     config(['sentinel-log.sessions.max_active' => $limit]);
     $user = makeUser();

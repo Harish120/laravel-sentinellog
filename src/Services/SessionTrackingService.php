@@ -290,6 +290,18 @@ class SessionTrackingService
     }
 
     /**
+     * The user signed out their other devices with Auth::logoutOtherDevices(),
+     * which re-hashes their (unchanged) password. End the other sessions and
+     * "remember me", and take the new hash as this session's, so the re-hash
+     * isn't reported as a password change.
+     */
+    public function otherDevicesLoggedOut(Authenticatable $user, ?string $guard = null): void
+    {
+        $this->rememberPassword($user, $guard);
+        $this->revokeOtherSessions($user);
+    }
+
+    /**
      * Respond to a password change: sign out every session and "remember me"
      * device except this browser's, log it, dispatch PasswordChanged and tell
      * the user. Handles each change once, however many times it is reported

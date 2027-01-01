@@ -6,6 +6,8 @@ Run `php artisan migrate`. It replaces the session IDs stored in the authenticat
 
 The same `migrate` adds two indexes used by `sentinel-log:prune`.
 
+`TrackSessionActivity` is now also added to the `api` group, for SPAs signed in with Sanctum's session cookies. Requests with an API token have no session and pass straight through. If your app uses Sanctum, session revocation and "deny this login" may not have been running before (see the changelog); they do now.
+
 There's no session limit by default any more (`sessions.max_active` was 5). If you published the config, it keeps the number you have. To keep a limit with the new default config, set `SENTINEL_LOG_MAX_SESSIONS=5`.
 
 `getQrCodeUrl()` now names your app (`app.name`) instead of "SentinelLog" when you don't pass an issuer. Users who already set up 2FA keep the old name in their authenticator app, and their codes keep working. Pass `'SentinelLog'` as the third argument to keep the old name for new setups.
