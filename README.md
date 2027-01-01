@@ -6,19 +6,34 @@
 [![Laravel Version](https://img.shields.io/badge/Laravel-10.x%20%7C%2011.x%20%7C%2012.x%20%7C%2013.x-blue)](https://laravel.com)
 [![CI](https://github.com/Harish120/laravel-sentinellog/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Harish120/laravel-sentinellog/actions/workflows/ci.yml)
 
-**Laravel SentinelLog** is a powerful, all-in-one authentication logging and security package for Laravel. It provides advanced features like device tracking, 2FA, session management, brute force protection, geo-fencing, and SSO support, ensuring security while keeping users informed.
+**Laravel SentinelLog** is one package for Laravel login security. It logs every sign-in, spots the strange ones, stops the common attacks, and tells you and your users when something looks wrong, from the login form through the session that follows.
+
+Without it, that usually means one package for the login log, another for alerts, and your own code for 2FA, IP blocking and sessions. SentinelLog does all of it in one install, on Laravel 10 to 13.
 
 ## Features
 
-- **Authentication Logging**: Logs login, logout, and failed attempts.
-- **Device & Geolocation Tracking**: Tracks devices and locations for authentication events.
-- **Notifications**: Alerts for new device logins and failed attempts.
-- **Two-Factor Authentication (2FA)**: TOTP-based 2FA with QR code support, one-time recovery codes, and trusted devices that skip the challenge.
-- **Session Management**: Tracks multiple sessions and detects hijacking.
-- **Brute Force Protection**: Rate-limits login attempts and blocks suspicious IPs.
-- **Geo-Fencing**: Restricts logins to specific countries.
-- **Single Sign-On (SSO)**: Token-based SSO for seamless authentication.
-- **New Location Verification**: Detects logins from unrecognised locations and emails the user a verify/deny link, invalidating the session on denial.
+**It notices**
+- **Login history**: every sign-in, sign-out and failed attempt, with the device and location.
+- **Alerts**: new device, new location, repeated failures and stolen sessions, by mail, Slack, Discord, Microsoft Teams, Telegram or your own webhook.
+- **New location verification**: a sign-in from a new place emails the user a "this wasn't me" link that ends that session.
+
+**It stops attacks**
+- **Brute force protection**: throttles wrong passwords per account + IP, so colleagues on the same network aren't locked out.
+- **IP blocking**: blocks an IP that fails against many accounts (password spraying).
+- **Geo-fencing**: allows sign-ins only from the countries you list.
+
+**It protects the session after sign-in**
+- **Active sessions**: users sign out one device or all the others, which also ends "remember me" there.
+- **Session limits**: caps how many devices a user can be signed in on.
+- **Stolen-cookie detection**: catches a session cookie used from another device on its next request and ends the session.
+
+**It adds 2FA if you need it** (optional; keep Fortify or Jetstream if you use them)
+- **TOTP 2FA** with QR codes, one-time recovery codes and lockout after repeated wrong codes.
+- **Trusted devices**: "don't ask again on this browser for 30 days."
+
+**It fits your app**
+- **Laravel events** for every security event, so you can add your own response.
+- **Single Sign-On (SSO)**: short-lived tokens for signing in across your apps.
 
 ## How it compares
 
