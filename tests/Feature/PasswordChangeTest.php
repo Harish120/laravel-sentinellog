@@ -289,3 +289,24 @@ it('still signs out a session on the old password after the app key is rotated',
 
     expect(pwRequest())->toBe('logged-out');
 });
+
+it('does not report a password change when the user logs out other devices with Laravel', function () {
+    Event::fake([PasswordChanged::class]);
+    $user = pwUser();
+    pwSignIn($user);
+    pwRequest();
+    pwOtherDevice($user);
+
+    // Jetstream's "Log Out Other Browser Sessions" calls this. It re-hashes
+    // the same password, which changes the stored hash.
+    expect(pwRequest(fn () => Auth::logoutOtherDevices('password')))->toBe('ok');
+
+    Notification::assertNothingSent();
+    Event::assertNotDispatched(PasswordChanged::class);
+    expect(AuthenticationLog::where('event_name', 'password_changed')->exists())->toBeFalse()
+        ->and(SentinelSession::where('session_id', 'other-device')->exists())->toBeFalse();
+
+    // And this browser carries on.
+    pwNextRequest();
+    expect(pwRequest())->toBe('ok');
+});

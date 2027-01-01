@@ -268,3 +268,21 @@ it('keeps a verification made for the same user just before Auth::login()', func
 
     expect(passesTwoFactorMiddleware())->toBeTrue();
 });
+
+it('asks for 2FA again when a "remember me" cookie signs the user back in', function () {
+    $user = makeTwoFactorUser('remembered@example.com');
+    Auth::login($user, remember: true);
+    app(TwoFactorAuthenticationService::class)->attempt($user, currentCode($user));
+    expect(passesTwoFactorMiddleware())->toBeTrue();
+
+    // The session ends (browser closed); the remember-me cookie remains.
+    $recaller = $user->id . '|' . $user->fresh()->getRememberToken() . '|' . $user->getAuthPassword();
+    session()->flush();
+    session()->regenerate();
+    Auth::forgetGuards();
+    app('request')->cookies->set(Auth::guard()->getRecallerName(), $recaller);
+
+    expect(Auth::check())->toBeTrue()
+        ->and(Auth::viaRemember())->toBeTrue()
+        ->and(passesTwoFactorMiddleware())->toBeFalse();
+});

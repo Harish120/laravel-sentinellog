@@ -146,7 +146,15 @@ class TrackSessionActivity
         foreach ($checked as $guard => $before) {
             $user = $this->auth->guard($guard)->user();
 
-            if ($user === null || hash_equals($before, $this->sessions->passwordFingerprint($user))) {
+            if ($user === null) {
+                continue;
+            }
+
+            $now = $this->sessions->passwordFingerprint($user);
+
+            // Unchanged, or already accounted for during the request (e.g.
+            // Auth::logoutOtherDevices(), which re-hashes the same password).
+            if (hash_equals($before, $now) || hash_equals((string) $this->sessions->rememberedPassword($guard), $now)) {
                 continue;
             }
 
