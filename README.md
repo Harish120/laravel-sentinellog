@@ -494,13 +494,15 @@ Let users skip the 2FA challenge on a browser they trust. After they pass the ch
 
 On the next login from that browser, the `sentinel-log.2fa` middleware lets the user straight through and logs `2fa_trusted_device`. Nothing else changes in your app.
 
-- Trust is tied to the package's HttpOnly device cookie and to one user. Another browser, or another account on the same browser, still gets the challenge.
+- `trust()` gives the browser a new HttpOnly trust cookie of its own, for that user only. Another browser, or another account on the same browser, still gets the challenge.
 - `trust()` only works in a session that has just passed 2FA for that user. Otherwise it returns `null`.
-- Trust ends after `days` (30 by default). It also ends early when:
+- A cookie the browser already had is never reused, so a cookie planted by someone else can't become trusted.
+- Trust ends after `days` (30 by default), and the cookie expires with it. It also ends early when:
+  - the user's password changes or is reset, even if your app does nothing else,
   - the user's 2FA secret changes (2FA turned off and on again),
-  - the user clicks "deny this login" in a new-location email from that browser,
+  - the user clicks "deny this login" in a new-location email (this removes all of their trusted devices, because someone else has their password),
   - you revoke it.
-- Only a hash of the device cookie is stored.
+- Only a hash of the trust cookie is stored.
 
 Show and manage trusted devices on an account page:
 ```php
@@ -509,7 +511,7 @@ Show and manage trusted devices on an account page:
     $devices->revokeAll($user);      // stop trusting all of them
 ```
 
-> **Call `revokeAll($user)` when a user changes or resets their password.** Like any "remember this device" feature, someone with both the password and the browser's device cookie could otherwise sign in without a code. Changing the app key also ends all trust.
+> Like any "remember this device" feature, someone with both the password and the browser's trust cookie can sign in without a code until the trust ends. A password change ends it automatically. Changing the app key ends all trust, and so does Laravel rehashing a password at login after you change the hashing cost.
 
 ### Failed Login Attempt Notifications
 

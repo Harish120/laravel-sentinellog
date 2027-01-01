@@ -8,13 +8,13 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * A browser a user chose to trust after passing 2FA, so it skips the 2FA
- * challenge until `expires_at`. Only the hash of the device cookie is stored.
+ * challenge until `expires_at`. Only the hash of its trust cookie is stored.
  *
  * @property int                 $id
  * @property string              $authenticatable_type
  * @property int                 $authenticatable_id
  * @property string              $token_hash
- * @property string              $secret_fingerprint
+ * @property string              $credentials_fingerprint
  * @property string|null         $name
  * @property string|null         $ip_address
  * @property \Carbon\Carbon|null $last_used_at
@@ -31,14 +31,14 @@ class TrustedDevice extends Model
         'authenticatable_type',
         'authenticatable_id',
         'token_hash',
-        'secret_fingerprint',
+        'credentials_fingerprint',
         'name',
         'ip_address',
         'last_used_at',
         'expires_at',
     ];
 
-    protected $hidden = ['token_hash', 'secret_fingerprint', 'authenticatable_type', 'authenticatable_id'];
+    protected $hidden = ['token_hash', 'credentials_fingerprint', 'authenticatable_type', 'authenticatable_id'];
 
     protected $casts = [
         'last_used_at' => 'datetime',

@@ -15,7 +15,7 @@ return new class extends Migration
             $table->string('authenticatable_type');
             $table->unsignedBigInteger('authenticatable_id');
             $table->string('token_hash', 64);
-            $table->string('secret_fingerprint', 64);
+            $table->string('credentials_fingerprint', 64);
             $table->string('name')->nullable();
             $table->string('ip_address', 45)->nullable();
             $table->timestamp('last_used_at')->nullable();

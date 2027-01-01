@@ -14,23 +14,34 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Str;
 
 /**
  * "Remember this device" for 2FA.
  *
  * After passing the 2FA challenge, a user can trust the browser they are on.
- * That browser then skips the challenge for `two_factor.trusted_devices.days`.
- * Trust is tied to the package's HttpOnly device cookie and to one user, and
- * it ends early when the user's 2FA secret changes (2FA turned off and on
- * again), when it is revoked, or when the user denies a login from that
- * browser in a location email.
+ * That browser gets a trust cookie of its own, and skips the challenge for
+ * `two_factor.trusted_devices.days`.
  *
- * Anyone holding both the password and that browser's device cookie can sign
- * in without a code, as with any "remember this device" feature. Revoke a
- * user's trusted devices when their password changes.
+ * - The cookie is new every time a browser is trusted: a cookie the browser
+ *   already had is never reused, so one planted by someone else (for example
+ *   from a sibling subdomain) can't become trusted.
+ * - Each user has their own cookie name, so users sharing a browser don't
+ *   overwrite each other's trust.
+ * - Trust records an HMAC of the user's 2FA secret and password hash. It ends
+ *   by itself when either changes: 2FA set up again, or a password change or
+ *   reset, whether or not the app revokes trust itself.
+ * - It also ends when it expires, is revoked, or the user denies a login in a
+ *   new-location email.
+ *
+ * Only a hash of the cookie is stored.
  */
 class TrustedDeviceService
 {
+    private const COOKIE_PREFIX = 'sentinel_trusted_device_';
+    private const TOKEN_LENGTH  = 64;
+
     public function __construct(
         private Request $request,
         private DeviceFingerprintService $fingerprints,
@@ -40,31 +51,36 @@ class TrustedDeviceService
     /**
      * Trust the browser making this request for the user. Only works in a
      * session that passed the 2FA challenge for this user; returns null
-     * otherwise, or when the feature is turned off. Trusting the same browser
-     * again extends its trust.
+     * otherwise, or when the feature is turned off. Trusting a browser again
+     * replaces its earlier trust.
      */
     public function trust(TwoFactorAuthenticatable&Authenticatable $user): ?TrustedDevice
     {
-        $secret = $user->getTwoFactorSecret();
+        $fingerprint = $this->credentialsFingerprint($user);
 
-        if (! $this->enabled() || $secret === null || $secret === '' || ! $this->twoFactor->isVerified($user)) {
+        if (! $this->enabled() || $fingerprint === null || ! $this->twoFactor->isVerified($user)) {
             return null;
         }
 
-        $device = TrustedDevice::updateOrCreate(
-            [
-                'authenticatable_type' => get_class($user),
-                'authenticatable_id'   => $user->getAuthIdentifier(),
-                'token_hash'           => DeviceFingerprintService::hashToken($this->fingerprints->token()),
-            ],
-            [
-                'secret_fingerprint' => $this->secretFingerprint($secret),
-                'name'               => NotificationFormatter::device($this->fingerprints->describe($this->request)),
-                'ip_address'         => $this->request->ip(),
-                'expires_at'         => now()->addDays($this->days()),
-            ]
-        );
+        // This browser's earlier trust (if any) is replaced, never reused.
+        $previous = $this->tokenHashFrom($user, $this->request);
+        if ($previous !== null) {
+            $this->queryFor($user)->where('token_hash', $previous)->delete();
+        }
 
+        $token = Str::random(self::TOKEN_LENGTH);
+
+        $device = TrustedDevice::create([
+            'authenticatable_type'    => get_class($user),
+            'authenticatable_id'      => $user->getAuthIdentifier(),
+            'token_hash'              => hash('sha256', $token),
+            'credentials_fingerprint' => $fingerprint,
+            'name'                    => NotificationFormatter::device($this->fingerprints->describe($this->request)),
+            'ip_address'              => $this->request->ip(),
+            'expires_at'              => now()->addDays($this->days()),
+        ]);
+
+        $this->queueCookie($user, $token);
         $this->audit($user, 'device_trusted');
         SecurityEvents::dispatch(new DeviceTrusted($user, $device));
 
@@ -73,7 +89,6 @@ class TrustedDeviceService
 
     /**
      * Whether the browser that sent this request is trusted for the user.
-     * Only the device cookie the browser actually sent counts.
      */
     public function isTrusted(TwoFactorAuthenticatable&Authenticatable $user, ?Request $request = null): bool
     {
@@ -107,7 +122,7 @@ class TrustedDeviceService
      */
     public function devices(Authenticatable $user): Collection
     {
-        $current = $this->currentTokenHash($this->request);
+        $current = $this->tokenHashFrom($user, $this->request);
 
         return $this->queryFor($user)
             ->where('expires_at', '>', now())
@@ -131,8 +146,7 @@ class TrustedDeviceService
     }
 
     /**
-     * Stop trusting all of the user's devices, for example after a password
-     * change. Returns how many were removed.
+     * Stop trusting all of the user's devices. Returns how many were removed.
      */
     public function revokeAll(Authenticatable $user): int
     {
@@ -147,43 +161,78 @@ class TrustedDeviceService
         return TrustedDevice::where('expires_at', '<=', now())->delete();
     }
 
+    /**
+     * The name of the user's trust cookie. Derived from the user with the app
+     * key, so it doesn't reveal the user's ID.
+     */
+    public static function cookieName(Authenticatable $user): string
+    {
+        $identity = get_class($user) . '|' . $user->getAuthIdentifier();
+
+        return self::COOKIE_PREFIX . substr(hash_hmac('sha256', $identity, (string) config('app.key')), 0, 16);
+    }
+
     private function findTrusted(TwoFactorAuthenticatable&Authenticatable $user, Request $request): ?TrustedDevice
     {
-        $secret = $user->getTwoFactorSecret();
-        $token  = $this->currentTokenHash($request);
+        $fingerprint = $this->credentialsFingerprint($user);
+        $tokenHash   = $this->tokenHashFrom($user, $request);
 
-        if (! $this->enabled() || $token === null || $secret === null || $secret === '') {
+        if (! $this->enabled() || $fingerprint === null || $tokenHash === null) {
             return null;
         }
 
         $device = $this->queryFor($user)
-            ->where('token_hash', $token)
+            ->where('token_hash', $tokenHash)
             ->where('expires_at', '>', now())
             ->first();
 
-        // Trust belongs to the 2FA setup it was granted under: a new secret
-        // means 2FA was set up again, and old trust must not carry over.
-        if ($device === null || ! hash_equals($device->secret_fingerprint, $this->secretFingerprint($secret))) {
+        // Trust belongs to the credentials it was granted under: a new 2FA
+        // secret or a new password ends it.
+        if ($device === null || ! hash_equals($device->credentials_fingerprint, $fingerprint)) {
             return null;
         }
 
         return $device;
     }
 
-    private function currentTokenHash(Request $request): ?string
+    private function tokenHashFrom(Authenticatable $user, Request $request): ?string
     {
-        $token = $this->fingerprints->tokenFrom($request);
+        $token = $request->cookie(self::cookieName($user));
 
-        return $token === null ? null : DeviceFingerprintService::hashToken($token);
+        return is_string($token) && strlen($token) === self::TOKEN_LENGTH ? hash('sha256', $token) : null;
+    }
+
+    private function queueCookie(Authenticatable $user, string $token): void
+    {
+        [$domain, $path, $sameSite] = DeviceFingerprintService::cookieScope();
+
+        Cookie::queue(Cookie::make(
+            name: self::cookieName($user),
+            value: $token,
+            minutes: $this->days() * 24 * 60,
+            path: $path,
+            domain: $domain,
+            secure: (bool) config('session.secure', false),
+            httpOnly: true,
+            raw: false,
+            sameSite: $sameSite,
+        ));
     }
 
     /**
-     * Identifies the 2FA secret without storing anything that helps recover
-     * it: an HMAC keyed with the app key.
+     * Identifies the user's current 2FA secret and password without storing
+     * anything that helps recover them: an HMAC keyed with the app key. Null
+     * when the user has no 2FA secret.
      */
-    private function secretFingerprint(string $secret): string
+    private function credentialsFingerprint(TwoFactorAuthenticatable&Authenticatable $user): ?string
     {
-        return hash_hmac('sha256', $secret, (string) config('app.key'));
+        $secret = $user->getTwoFactorSecret();
+
+        if ($secret === null || $secret === '') {
+            return null;
+        }
+
+        return hash_hmac('sha256', $secret . "\0" . $user->getAuthPassword(), (string) config('app.key'));
     }
 
     /**
