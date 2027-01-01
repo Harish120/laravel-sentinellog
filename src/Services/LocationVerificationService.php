@@ -161,15 +161,13 @@ class LocationVerificationService
 
             $this->invalidateSession($record->session_id);
 
-            // The user says this login wasn't them, so the browser behind it
-            // must not keep skipping 2FA.
-            $deviceToken = $record->device_info['token'] ?? null;
-            if (is_string($deviceToken) && $deviceToken !== '') {
-                TrustedDevice::where('authenticatable_type', $record->authenticatable_type)
-                    ->where('authenticatable_id', $record->authenticatable_id)
-                    ->where('token_hash', $deviceToken)
-                    ->delete();
-            }
+            // The user says this login wasn't them, so someone else has their
+            // password and may have trusted a browser to skip 2FA. Remove all
+            // of the user's trusted devices; they can trust theirs again after
+            // passing 2FA.
+            TrustedDevice::where('authenticatable_type', $record->authenticatable_type)
+                ->where('authenticatable_id', $record->authenticatable_id)
+                ->delete();
 
             return $record;
         });

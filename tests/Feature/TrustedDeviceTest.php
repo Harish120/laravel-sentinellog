@@ -7,12 +7,12 @@ use Harryes\SentinelLog\Middleware\EnforceTwoFactorAuthentication;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Models\LocationVerification;
 use Harryes\SentinelLog\Models\TrustedDevice;
-use Harryes\SentinelLog\Services\DeviceFingerprintService;
 use Harryes\SentinelLog\Services\LocationVerificationService;
 use Harryes\SentinelLog\Services\TrustedDeviceService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -40,37 +40,51 @@ function trustedDeviceUser(string $email = 'user@example.com'): User
     ]);
 }
 
-/** Make the current request come from a browser holding this device token. */
-function fromBrowser(string $token): void
+/**
+ * Sign in and pass the 2FA challenge with a real code. $step picks a later
+ * 30-second code, because a code that was already used is refused.
+ */
+function passTwoFactor(User $user, int $step = 0): void
 {
-    app('request')->cookies->set(DeviceFingerprintService::cookieName(), $token);
-}
-
-/** Sign in from a browser and pass the 2FA challenge with a real code. */
-function signInAndPassTwoFactor(User $user, string $token): void
-{
-    fromBrowser($token);
     Auth::login($user);
     $twoFactor = app(TwoFactorAuthenticationService::class);
-    expect($twoFactor->attempt($user, $twoFactor->generateCode((string) $user->two_factor_secret)))->toBeTrue();
+    $code      = $twoFactor->generateCode((string) $user->two_factor_secret, (int) floor(time() / 30) + $step);
+
+    expect($twoFactor->attempt($user, $code))->toBeTrue();
 }
 
-/** A fresh login (new session, no 2FA pass yet) from a browser holding $token. */
-function newLoginFrom(User $user, ?string $token): void
+/** Trust the current browser and return the trust cookie it was given. */
+function trustAndGetCookie(User $user): string
+{
+    expect(app(TrustedDeviceService::class)->trust($user))->toBeInstanceOf(TrustedDevice::class);
+
+    return Cookie::queued(TrustedDeviceService::cookieName($user))->getValue();
+}
+
+/** The browser sends this trust cookie for this user (null: none). */
+function sendsTrustCookie(User $user, ?string $token): void
+{
+    app('request')->cookies->remove(TrustedDeviceService::cookieName($user));
+    if ($token !== null) {
+        app('request')->cookies->set(TrustedDeviceService::cookieName($user), $token);
+    }
+}
+
+/** A fresh login: new session, no 2FA pass yet. */
+function freshLogin(User $user): void
 {
     Auth::logout();
     session()->flush();
-    app('request')->cookies->remove(DeviceFingerprintService::cookieName());
-    if ($token !== null) {
-        fromBrowser($token);
-    }
     Auth::login($user);
 }
 
-/** Run the 2FA middleware as the browser holding $token. */
-function reachesApp(?string $token): bool
+/**
+ * Run the 2FA middleware as a browser that sends $cookies.
+ *
+ * @param array<string, string> $cookies
+ */
+function reachesApp(array $cookies = []): bool
 {
-    $cookies = $token === null ? [] : [DeviceFingerprintService::cookieName() => $token];
     $request = Request::create('/dashboard', 'GET', [], $cookies);
     $request->setLaravelSession(app('session.store'));
     $request->setUserResolver(fn () => Auth::user());
@@ -80,16 +94,20 @@ function reachesApp(?string $token): bool
         ->getContent() === 'dashboard';
 }
 
-it('skips the 2FA challenge on a trusted device', function () {
-    $user   = trustedDeviceUser();
-    $laptop = Str::random(64);
-    signInAndPassTwoFactor($user, $laptop);
+/** @return array<string, string> */
+function trustCookieFor(User $user, string $token): array
+{
+    return [TrustedDeviceService::cookieName($user) => $token];
+}
 
-    expect(app(TrustedDeviceService::class)->trust($user))->toBeInstanceOf(TrustedDevice::class);
+it('skips the 2FA challenge on a trusted browser', function () {
+    $user = trustedDeviceUser();
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
 
-    newLoginFrom($user, $laptop);
+    freshLogin($user);
 
-    expect(reachesApp($laptop))->toBeTrue()
+    expect(reachesApp(trustCookieFor($user, $token)))->toBeTrue()
         ->and(app(TwoFactorAuthenticationService::class)->isVerified($user))->toBeTrue()
         ->and(AuthenticationLog::where('event_name', '2fa_trusted_device')->count())->toBe(1)
         ->and(TrustedDevice::first()->last_used_at)->not->toBeNull();
@@ -97,110 +115,148 @@ it('skips the 2FA challenge on a trusted device', function () {
 
 it('still asks for 2FA on other browsers', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+    passTwoFactor($user);
+    trustAndGetCookie($user);
 
-    newLoginFrom($user, $phone = Str::random(64));
-    expect(reachesApp($phone))->toBeFalse();
-
-    newLoginFrom($user, null);
-    expect(reachesApp(null))->toBeFalse();
+    freshLogin($user);
+    expect(reachesApp())->toBeFalse()
+        ->and(reachesApp(trustCookieFor($user, Str::random(64))))->toBeFalse();
 });
 
-it('trusts a device for one user only', function () {
-    $alice   = trustedDeviceUser('alice@example.com');
-    $bob     = trustedDeviceUser('bob@example.com');
-    $browser = Str::random(64);
-    signInAndPassTwoFactor($alice, $browser);
-    app(TrustedDeviceService::class)->trust($alice);
+it('trusts a browser for one user only', function () {
+    $alice = trustedDeviceUser('alice@example.com');
+    $bob   = trustedDeviceUser('bob@example.com');
+    passTwoFactor($alice);
+    $token = trustAndGetCookie($alice);
 
-    newLoginFrom($bob, $browser);
+    freshLogin($bob);
 
-    expect(reachesApp($browser))->toBeFalse();
+    expect(TrustedDeviceService::cookieName($alice))->not->toBe(TrustedDeviceService::cookieName($bob))
+        ->and(reachesApp(trustCookieFor($alice, $token)))->toBeFalse()
+        ->and(reachesApp(trustCookieFor($bob, $token)))->toBeFalse();
 });
 
-it('only trusts a device in a session that passed 2FA', function () {
+it('only trusts a browser in a session that passed 2FA', function () {
     $user = trustedDeviceUser();
-    fromBrowser(Str::random(64));
     Auth::login($user);
 
     expect(app(TrustedDeviceService::class)->trust($user))->toBeNull()
-        ->and(TrustedDevice::count())->toBe(0);
+        ->and(TrustedDevice::count())->toBe(0)
+        ->and(Cookie::hasQueued(TrustedDeviceService::cookieName($user)))->toBeFalse();
 });
 
-it('stops trusting a device after the configured number of days', function () {
+it('gives each trusted browser a fresh cookie and never reuses one it sent', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+
+    // A cookie planted in the browser by someone else, e.g. from a sibling subdomain.
+    $planted = Str::random(64);
+    sendsTrustCookie($user, $planted);
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
+
+    expect($token)->not->toBe($planted)
+        ->and(strlen($token))->toBe(64);
+
+    freshLogin($user);
+    expect(reachesApp(trustCookieFor($user, $planted)))->toBeFalse()
+        ->and(reachesApp(trustCookieFor($user, $token)))->toBeTrue();
+});
+
+it('issues an HttpOnly trust cookie that lasts as long as the trust', function () {
+    $user = trustedDeviceUser();
+    passTwoFactor($user);
+    trustAndGetCookie($user);
+
+    $cookie = Cookie::queued(TrustedDeviceService::cookieName($user));
+
+    expect($cookie->isHttpOnly())->toBeTrue()
+        ->and($cookie->getExpiresTime())->toBeGreaterThan(now()->addDays(29)->getTimestamp())
+        ->and($cookie->getExpiresTime())->toBeLessThanOrEqual(now()->addDays(30)->getTimestamp() + 5);
+});
+
+it('stops trusting a browser after the configured number of days', function () {
+    $user = trustedDeviceUser();
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
 
     $this->travel(31)->days();
-    newLoginFrom($user, $laptop);
+    freshLogin($user);
 
-    expect(reachesApp($laptop))->toBeFalse();
+    expect(reachesApp(trustCookieFor($user, $token)))->toBeFalse();
 });
 
-it('stops trusting devices when the 2FA secret changes', function () {
+it('stops trusting browsers when the 2FA secret changes', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
 
     // 2FA turned off and on again: a new secret.
     $user->update(['two_factor_secret' => app(TwoFactorAuthenticationService::class)->generateSecret()]);
-    newLoginFrom($user->fresh(), $laptop);
+    freshLogin($user->fresh());
 
-    expect(reachesApp($laptop))->toBeFalse();
+    expect(reachesApp(trustCookieFor($user, $token)))->toBeFalse();
 });
 
-it('ignores trusted devices when the feature is turned off', function () {
+it('stops trusting browsers when the password changes', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
+
+    // Changed or reset, whether or not the app revokes trusted devices itself.
+    $user->update(['password' => bcrypt('a-new-password')]);
+    freshLogin($user->fresh());
+
+    expect(reachesApp(trustCookieFor($user, $token)))->toBeFalse();
+});
+
+it('ignores trusted browsers when the feature is turned off', function () {
+    $user = trustedDeviceUser();
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
 
     config(['sentinel-log.two_factor.trusted_devices.enabled' => false]);
-    newLoginFrom($user, $laptop);
+    freshLogin($user);
 
-    expect(reachesApp($laptop))->toBeFalse()
+    expect(reachesApp(trustCookieFor($user, $token)))->toBeFalse()
         ->and(app(TrustedDeviceService::class)->trust($user))->toBeNull();
 });
 
-it('stores only a hash of the device token', function () {
+it('stores only a hash of the trust cookie', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+    passTwoFactor($user);
+    $token = trustAndGetCookie($user);
 
     $row = TrustedDevice::first();
-    expect($row->token_hash)->toBe(DeviceFingerprintService::hashToken($laptop))
-        ->and(json_encode(TrustedDevice::all()->toArray()))->not->toContain($laptop)
-        ->and($row->toArray())->not->toHaveKeys(['token_hash', 'secret_fingerprint']);
+    expect($row->token_hash)->toBe(hash('sha256', $token))
+        ->and(json_encode(TrustedDevice::all()->makeVisible(['token_hash', 'credentials_fingerprint'])->toArray()))->not->toContain($token)
+        ->and($row->toArray())->not->toHaveKeys(['token_hash', 'credentials_fingerprint']);
 });
 
-it('trusting the same device again extends it instead of adding a row', function () {
+it('trusting the same browser again replaces its old trust', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, Str::random(64));
-    $service = app(TrustedDeviceService::class);
-    $first   = $service->trust($user)->expires_at;
+    passTwoFactor($user);
+    $first = trustAndGetCookie($user);
 
-    $this->travel(10)->days();
-    $again = $service->trust($user);
+    sendsTrustCookie($user, $first);
+    $second = trustAndGetCookie($user);
 
+    freshLogin($user);
     expect(TrustedDevice::count())->toBe(1)
-        ->and($again->expires_at->greaterThan($first))->toBeTrue();
+        ->and(reachesApp(trustCookieFor($user, $first)))->toBeFalse()
+        ->and(reachesApp(trustCookieFor($user, $second)))->toBeTrue();
 });
 
-it('lists a user\'s trusted devices with the current one marked', function () {
+it('lists a user\'s trusted browsers with the current one marked', function () {
     $user    = trustedDeviceUser();
     $service = app(TrustedDeviceService::class);
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    $service->trust($user);
-    // The second sign-in uses the next 30-second code: a used code is refused
-    // (replay protection), and the check accepts one step either side.
-    newLoginFrom($user, $phone = Str::random(64));
-    $twoFactor = app(TwoFactorAuthenticationService::class);
-    $nextCode  = $twoFactor->generateCode((string) $user->two_factor_secret, (int) floor(time() / 30) + 1);
-    expect($twoFactor->attempt($user, $nextCode))->toBeTrue();
-    $service->trust($user);
+    passTwoFactor($user);
+    trustAndGetCookie($user);             // a laptop
+    freshLogin($user);
+    passTwoFactor($user, 1);
+    $phone = trustAndGetCookie($user);    // this browser
 
     trustedDeviceUser('other@example.com'); // has no devices
+    sendsTrustCookie($user, $phone);
 
     $devices = $service->devices($user);
 
@@ -210,16 +266,15 @@ it('lists a user\'s trusted devices with the current one marked', function () {
         ->and($devices->first()->toArray())->toHaveKeys(['id', 'name', 'ip_address', 'last_used_at', 'expires_at', 'is_current']);
 });
 
-it('revokes one trusted device or all of them, only for their owner', function () {
+it('revokes one trusted browser or all of them, only for their owner', function () {
     $user    = trustedDeviceUser();
     $other   = trustedDeviceUser('other@example.com');
     $service = app(TrustedDeviceService::class);
 
-    signInAndPassTwoFactor($user, Str::random(64));
+    passTwoFactor($user);
     $mine = $service->trust($user);
-    newLoginFrom($other, Str::random(64));
-    $twoFactor = app(TwoFactorAuthenticationService::class);
-    expect($twoFactor->attempt($other, $twoFactor->generateCode((string) $other->two_factor_secret)))->toBeTrue();
+    freshLogin($other);
+    passTwoFactor($other);
     $theirs = $service->trust($other);
 
     expect($service->revoke($user, $theirs->id))->toBeFalse()
@@ -232,7 +287,7 @@ it('revokes one trusted device or all of them, only for their owner', function (
 it('dispatches DeviceTrusted', function () {
     Event::fake([DeviceTrusted::class]);
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, Str::random(64));
+    passTwoFactor($user);
 
     $device = app(TrustedDeviceService::class)->trust($user);
 
@@ -240,10 +295,17 @@ it('dispatches DeviceTrusted', function () {
     expect(AuthenticationLog::where('event_name', 'device_trusted')->count())->toBe(1);
 });
 
-it('stops trusting a device when the user denies its login from the location email', function () {
-    $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, $laptop = Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+it('stops trusting all of a user\'s browsers when they deny a login from the location email', function () {
+    $user  = trustedDeviceUser();
+    $other = trustedDeviceUser('other@example.com');
+    passTwoFactor($user);
+    trustAndGetCookie($user);
+    freshLogin($user);
+    passTwoFactor($user, 1);
+    trustAndGetCookie($user);
+    freshLogin($other);
+    passTwoFactor($other);
+    trustAndGetCookie($other);
 
     LocationVerification::create([
         'authenticatable_type' => $user::class,
@@ -251,18 +313,19 @@ it('stops trusting a device when the user denies its login from the location ema
         'token'                => hash('sha256', $link = Str::random(64)),
         'session_id'           => 'attacker-session',
         'ip_address'           => '203.0.113.5',
-        'device_info'          => ['token' => DeviceFingerprintService::hashToken($laptop)],
         'expires_at'           => now()->addMinutes(30),
     ]);
 
+    // Someone else signed in with the password, and may have trusted any browser.
     expect(app(LocationVerificationService::class)->deny($link))->not->toBeNull()
-        ->and(TrustedDevice::count())->toBe(0);
+        ->and(TrustedDevice::where('authenticatable_id', $user->id)->count())->toBe(0)
+        ->and(TrustedDevice::where('authenticatable_id', $other->id)->count())->toBe(1);
 });
 
-it('prunes expired trusted devices', function () {
+it('prunes expired trusted browsers', function () {
     $user = trustedDeviceUser();
-    signInAndPassTwoFactor($user, Str::random(64));
-    app(TrustedDeviceService::class)->trust($user);
+    passTwoFactor($user);
+    trustAndGetCookie($user);
 
     $this->travel(31)->days();
     $this->artisan('sentinel-log:prune')->assertSuccessful();

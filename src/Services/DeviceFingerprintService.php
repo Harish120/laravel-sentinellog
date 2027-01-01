@@ -189,10 +189,11 @@ class DeviceFingerprintService
     /**
      * The device cookie is scoped like the session cookie: sessions are bound to
      * this token, so wherever the session cookie is sent, it must be sent too.
+     * Trusted-device cookies use the same scope.
      *
      * @return array{?string, string, string} domain, path, SameSite
      */
-    private static function cookieScope(): array
+    public static function cookieScope(): array
     {
         $domain = config('session.domain');
         $path   = config('session.path');
