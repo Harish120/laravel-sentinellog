@@ -6,6 +6,7 @@ namespace Harryes\SentinelLog\Events;
 
 use Harryes\SentinelLog\Models\TrustedDevice;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Queue\SerializesModels;
 
 /**
  * A user chose to trust a browser, so it will skip the 2FA challenge until
@@ -14,6 +15,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
  */
 class DeviceTrusted implements SecurityEvent
 {
+    use SerializesModels;
+
     public function __construct(
         public readonly Authenticatable $user,
         public readonly TrustedDevice $device,

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Harryes\SentinelLog\Events;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Queue\SerializesModels;
 
 /**
  * A request from a country outside geo_fencing.allowed_countries was refused.
@@ -12,6 +13,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
  */
 class GeoFenceBlocked implements SecurityEvent
 {
+    use SerializesModels;
+
     public function __construct(
         /** Null when no account is known, for example on route middleware. */
         public readonly ?Authenticatable $user,

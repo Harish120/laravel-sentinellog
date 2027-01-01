@@ -14,11 +14,13 @@ use Harryes\SentinelLog\Notifications\SessionHijackingDetected;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Harryes\SentinelLog\Support\SessionReference;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 
 class SessionTrackingService
 {
@@ -291,13 +293,15 @@ class SessionTrackingService
         }
 
         $this->revoke($session);
+        $this->endRememberedLogins($user);
 
         return true;
     }
 
     /**
      * Sign out every session of the user except the ones in this browser.
-     * Returns how many were signed out.
+     * Returns how many were signed out. Also ends every "remember me" login,
+     * including idle devices that no longer have a tracked session.
      */
     public function revokeOtherSessions(Authenticatable $user): int
     {
@@ -306,8 +310,34 @@ class SessionTrackingService
             ->pluck('session_id');
 
         $others->each(fn (string $id) => $this->revoke($id));
+        $this->endRememberedLogins($user);
 
         return $others->count();
+    }
+
+    /**
+     * Make every "remember me" cookie of the user stop working, by giving them
+     * a new remember token, as Laravel's own logout does. Without this, a
+     * device that was signed out deletes its session cookie and its
+     * remember-me cookie signs it straight back in.
+     *
+     * Sessions that are open carry on, this browser's included, but no device
+     * is remembered once its session ends. Does nothing for a user who has no
+     * remember token, or whose model isn't an Eloquent model.
+     */
+    public function endRememberedLogins(Authenticatable $user): void
+    {
+        if ($user->getRememberTokenName() === '' || blank($user->getRememberToken()) || ! $user instanceof Model) {
+            return;
+        }
+
+        $user->setRememberToken(Str::random(60));
+
+        // Like EloquentUserProvider::updateRememberToken(): not a user edit.
+        $timestamps       = $user->timestamps;
+        $user->timestamps = false;
+        $user->save();
+        $user->timestamps = $timestamps;
     }
 
     /**

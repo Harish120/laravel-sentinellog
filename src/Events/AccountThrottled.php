@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Harryes\SentinelLog\Events;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Queue\SerializesModels;
 
 /**
  * An account reached the failed-login limit from one IP and is now refused
@@ -12,6 +13,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
  */
 class AccountThrottled implements SecurityEvent
 {
+    use SerializesModels;
+
     public function __construct(
         /** Null when the submitted username doesn't match any account. */
         public readonly ?Authenticatable $user,

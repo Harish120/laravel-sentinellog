@@ -11,6 +11,13 @@ Notable changes to this package. The format follows [Keep a Changelog](https://k
 - `sentinel-log:prune` also deletes expired trusted devices.
 - README: a comparison with similar packages.
 
+### Security
+
+- **Signing a device out now also ends "remember me".** `revokeSession()`, `revokeOtherSessions()` and "deny this login" in a location email ended the session but not Laravel's remember-me cookie. A signed-out device that had ticked "remember me" could delete its session cookie and be signed straight back in. They now give the user a new remember token, as Laravel's logout does. Open sessions carry on, but no device stays remembered.
+- **Events no longer put whole models in the queue.** All events use `SerializesModels`. Before, a queued listener stored the full models in the jobs table or Redis, including session IDs (`SessionHijacked`, `LocationLoginDenied`) and the user's password hash.
+- "Deny this login" in a location email also removes the user's trusted devices.
+- README: protect turning 2FA off and creating new recovery codes with `password.confirm`.
+
 ## [1.4.1] - 2026-12-23
 
 ### Fixed

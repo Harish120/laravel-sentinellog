@@ -4,7 +4,9 @@
 
 Run `php artisan migrate`. It adds the `sentinel_trusted_devices` table.
 
-Nothing else changes: no device is trusted until your app calls `TrustedDeviceService::trust()`. See the README. Trust ends by itself when a user's password or 2FA secret changes, so you don't need to revoke it on password changes.
+No device is trusted until your app calls `TrustedDeviceService::trust()`. See the README. Trust ends by itself when a user's password or 2FA secret changes, so you don't need to revoke it on password changes.
+
+Signing devices out (`revokeSession()`, `revokeOtherSessions()`, or "deny this login" in a location email) now also ends the user's "remember me" logins on every device, the current one included. Open sessions carry on; users are asked to sign in again when a session ends. Nothing to change in your code.
 
 If you pass your own arguments to `EnforceTwoFactorAuthentication`'s constructor, it now takes an optional second one, `TrustedDeviceService`. Apps that let Laravel build the middleware need no change.
 
