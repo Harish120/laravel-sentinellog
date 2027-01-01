@@ -1,5 +1,13 @@
 # Upgrade Guide
 
+## To 1.5.0 from 1.4.x
+
+Run `php artisan migrate`. It adds the `sentinel_trusted_devices` table.
+
+Nothing else changes: no device is trusted until your app calls `TrustedDeviceService::trust()`. If you add a "remember this device" option, also call `revokeAll($user)` when a user changes or resets their password. See the README.
+
+If you pass your own arguments to `EnforceTwoFactorAuthentication`'s constructor, it now takes an optional second one, `TrustedDeviceService`. Apps that let Laravel build the middleware need no change.
+
 ## To 1.4.1 from 1.4.0
 
 No changes are needed. Users signed in on more than one device stop getting false "session hijacking detected" alerts, and `SessionHijacked` now fires only when a session cookie is used from another browser.
