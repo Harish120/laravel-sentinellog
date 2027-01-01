@@ -417,7 +417,7 @@ class TwoFactorAuthenticationService
         AuthenticationLog::create([
             'authenticatable_id'   => $user->getAuthIdentifier(),
             'authenticatable_type' => get_class($user),
-            'session_id'           => session()->getId(),
+            'session_id'           => app(SessionTrackingService::class)->currentTrackingId(),
             'event_name'           => $event,
             'ip_address'           => request()->ip(),
             'user_agent'           => request()->userAgent(),

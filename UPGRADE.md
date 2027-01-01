@@ -2,7 +2,11 @@
 
 ## To 1.6.0 from 1.5.x
 
-No migrations. If you published the config, add these (the defaults apply when they're missing):
+Run `php artisan migrate`. It replaces the session IDs stored in the authentication log, `sentinel_sessions` and `location_verifications` with their keyed hash. On a large log it takes a while; running `php artisan sentinel-log:prune` first makes it quicker. Signed-in users stay signed in.
+
+If your own code compares the package's `session_id` columns with Laravel's session ID (for example by joining the `sessions` table), compare with `SessionReference::trackingId($sessionId)` instead. The hash uses your app key, so after rotating the key, new entries no longer match old ones for the same session.
+
+If you published the config, add these (the defaults apply when they're missing):
 
 ```php
 'sessions' => [
@@ -13,6 +17,11 @@ No migrations. If you published the config, add these (the defaults apply when t
 'notifications' => [
     // ...
     'password_changed' => ['enabled' => env('SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED', true), 'channels' => ['mail']],
+],
+
+'location_verification' => [
+    // ...
+    'token_ttl' => 1440, // was 30
 ],
 
 'brute_force' => [

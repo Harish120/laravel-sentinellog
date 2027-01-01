@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\SessionReference;
 use Harryes\SentinelLog\Support\AuditLog;
 use Exception;
 use Harryes\SentinelLog\Contracts\TwoFactorAuthenticatable;
@@ -171,7 +172,7 @@ class LogSuccessfulLogin
             abort(403, $e->getMessage());
         }
 
-        $sessionId = $session !== null ? $session->session_id : session()->getId();
+        $sessionId = $session !== null ? $session->session_id : SessionReference::trackingId(session()->getId());
         $deviceInfo  = $this->fingerprintService->generate();
         $deviceToken = $this->fingerprintService->token();
         $location    = null;

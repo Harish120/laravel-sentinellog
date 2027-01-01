@@ -10,15 +10,20 @@ Notable changes to this package. The format follows [Keep a Changelog](https://k
 - **Guessing one account's password from many IPs is now limited.** The limits were per IP, so a botnet could try `threshold` − 1 passwords from every IP it had. Now, after `account_threshold` (20) failures against one account from any IPs, the account is locked for 1 minute, and each further failure doubles the lock, up to `account_lock_minutes` (15). Browsers that have signed in to the account before are never locked, so attackers can't lock the owner out.
 - **IP blocks now grow instead of lasting 24 hours at once.** The first block lasts `block_minutes` (15) and doubles with each new block of the same IP, up to `block_duration` hours. A shared office or carrier IP caught up in one burst is no longer locked out for a day.
 - **Turning logging off no longer turns protections off.** With `enabled`, `events.failed` or `events.login` off, failed logins weren't counted, so brute force protection and IP blocks stopped, and logins skipped the IP block, account lock, session tracking and limit, and geo-fence checks. Someone who turned off logging, for example to cut down on stored personal data, lost those protections without knowing. The switches now only decide what is written.
+- **Session IDs are no longer stored.** The authentication log, `sentinel_sessions`, `location_verifications` and the session data held raw session IDs, so anyone who could read the database or a backup could take over a session that was still open. They now hold an HMAC of the ID, keyed with the app key. A migration converts existing rows.
 - **Outdated remember-me cookies are refused on Laravel 10–12.** Those versions don't check the password in the remember-me cookie, so a cookie from before a password change still signed the user in. Laravel 13 already refuses them.
 
 ### Changed
 
+- "Verify" and "deny this login" links in new-location emails now last 24 hours (`location_verification.token_ttl`, was 30 minutes), so a user who reads the email later can still deny the login.
+- "Deny this login" no longer tries to delete the session from the session store by its ID. It signs the session out through `TrackSessionActivity` on its next request, as it already did for the file and cookie drivers.
 - With `enabled` off, nothing is written to the authentication log, including geo-fence blocks and location verify/deny entries, which were written before. Suspected session hijacking is still logged.
 
 ### Added
 
 - `AccountThrottled` has a new `acrossIps` property.
+- `SessionReference::trackingId()`, to compute the stored form of a session ID.
+- README: keeping the authentication log trustworthy.
 - "Your password was changed" alert (`notifications.password_changed`), on every notification channel.
 - `PasswordChanged` event and `password_changed` audit log entry.
 - `SessionTrackingService::passwordChanged()` for password changes made outside a web request.

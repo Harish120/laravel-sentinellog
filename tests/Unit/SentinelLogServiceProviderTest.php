@@ -20,6 +20,6 @@ describe('SentinelLogServiceProviderTest', function () {
             ->getMigrationFiles(__DIR__ . '/../../database/migrations');
 
         expect($migrations)->toBeArray()
-            ->and($migrations)->toHaveCount(9); // We have 9 migration files in the package
+            ->and($migrations)->toHaveCount(10); // We have 10 migration files in the package
     });
 });
