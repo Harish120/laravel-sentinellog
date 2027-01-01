@@ -8,8 +8,9 @@ use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Tests\Fixtures\User;
 
@@ -57,6 +58,27 @@ function userWithLostSecretKey(): array
     return [EncryptedSecretUser::findOrFail($user->id), $codes];
 }
 
+/**
+ * Collect the warnings written to the real logger. Spying on the Log facade
+ * would replace the whole log manager, and Laravel's own deprecation logging
+ * (Log::channel('deprecations')) would then fail on older dependencies.
+ *
+ * @return ArrayObject<int, string>
+ */
+function captureWarnings(): ArrayObject
+{
+    /** @var ArrayObject<int, string> $warnings */
+    $warnings = new ArrayObject();
+
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use ($warnings): void {
+        if ($event->level === 'warning' && str_contains($event->message, 'SentinelLog:')) {
+            $warnings[] = $event->message;
+        }
+    });
+
+    return $warnings;
+}
+
 function reachesDashboard(): bool
 {
     $request = Request::create('/dashboard');
@@ -81,7 +103,7 @@ afterEach(fn () => useEncrypter(null));
 
 it('signs the user in and still asks for 2FA when the secret cannot be decrypted', function () {
     [$user] = userWithLostSecretKey();
-    $log = Log::spy();
+    $warnings = captureWarnings();
 
     Auth::login($user);
 
@@ -89,9 +111,8 @@ it('signs the user in and still asks for 2FA when the secret cannot be decrypted
         ->and(app(TwoFactorAuthenticationService::class)->isSetup($user))->toBeTrue()
         ->and(reachesDashboard())->toBeFalse();
 
-    $log->shouldHaveReceived('warning')
-        ->withArgs(fn (string $message) => str_contains($message, 'APP_PREVIOUS_KEYS'))
-        ->atLeast()->once();
+    expect($warnings)->toHaveCount(1)
+        ->and($warnings[0])->toContain('APP_PREVIOUS_KEYS');
 });
 
 it('refuses authenticator codes for an unreadable secret without an error', function () {
@@ -134,16 +155,16 @@ it('still counts wrong codes for an unreadable secret towards the lockout', func
 it('warns about an unreadable secret once an hour, not on every request', function () {
     [$user] = userWithLostSecretKey();
     $service = app(TwoFactorAuthenticationService::class);
-    $log     = Log::spy();
+    $warnings = captureWarnings();
 
     foreach (range(1, 5) as $ignored) {
         $service->isSetup($user);
     }
 
-    $log->shouldHaveReceived('warning')->once();
+    expect($warnings)->toHaveCount(1);
 
     $this->travel(61)->minutes();
     $service->isSetup($user);
 
-    $log->shouldHaveReceived('warning')->twice();
+    expect($warnings)->toHaveCount(2);
 });
