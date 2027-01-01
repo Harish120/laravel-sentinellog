@@ -2,6 +2,15 @@
 
 Notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). For versions before 1.2.0, see the [GitHub releases](https://github.com/Harish120/laravel-sentinellog/releases).
 
+## [1.5.0] - 2027-01-01
+
+### Added
+
+- **Trusted devices ("remember this device") for 2FA.** After passing the 2FA challenge, a user can trust their browser with `TrustedDeviceService::trust()`, and it skips the challenge for `two_factor.trusted_devices.days` (30 by default). The `sentinel-log.2fa` middleware handles the skip. `devices()`, `revoke()` and `revokeAll()` let users see and remove trusted devices. Trust is tied to the device cookie and one user, only a hash is stored, and it ends early when the 2FA secret changes or the user denies a login from that browser in a location email. Run `php artisan migrate` to create its table.
+- `DeviceTrusted` event, and `device_trusted` / `2fa_trusted_device` audit log entries.
+- `sentinel-log:prune` also deletes expired trusted devices.
+- README: a comparison with similar packages.
+
 ## [1.4.1] - 2026-12-23
 
 ### Fixed
