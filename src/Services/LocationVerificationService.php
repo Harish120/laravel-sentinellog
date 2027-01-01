@@ -66,7 +66,7 @@ class LocationVerificationService
         string $userAgent,
         ?string $sessionId
     ): LocationVerification {
-        $ttlMinutes = config('sentinel-log.location_verification.token_ttl', 30);
+        $ttlMinutes = config('sentinel-log.location_verification.token_ttl', 1440);
         $token = Str::random(64);
 
         return LocationVerification::create([
@@ -159,12 +159,8 @@ class LocationVerificationService
 
             // Remove the tracking record and flag the session as revoked. The
             // TrackSessionActivity middleware then logs that session out on its
-            // next request, whatever the session driver. Deleting the session from
-            // storage below is only a best-effort extra: it can't work for the file
-            // or cookie drivers, or once the app has regenerated the session ID.
+            // next request, whatever the session driver.
             $this->sessionTrackingService->revoke($record->session_id);
-
-            $this->invalidateSession($record->session_id);
 
             // The user says this login wasn't them, so someone else has their
             // password and may have trusted a browser to skip 2FA. Remove all
@@ -238,42 +234,4 @@ class LocationVerificationService
             ->delete();
     }
 
-    private function invalidateSession(?string $sessionId): void
-    {
-        if (! $sessionId) {
-            return;
-        }
-
-        $driver = config('session.driver');
-
-        // Database driver
-        if ($driver === 'database') {
-            try {
-                DB::table(config('session.table', 'sessions'))
-                    ->where('id', $sessionId)
-                    ->delete();
-            } catch (\Throwable) {
-                // Table may not exist or driver may differ — silently skip
-            }
-
-            return;
-        }
-
-        // Cache-based drivers (redis, memcached, dynamodb, apc)
-        // Laravel's CacheBasedSessionHandler stores sessions under the bare session ID
-        // with no prefix. The correct store is identified by session.store, not session.connection
-        // (that key is the database connection name used only by the database driver).
-        if (in_array($driver, ['redis', 'memcached', 'dynamodb', 'apc'], true)) {
-            try {
-                $store = config('session.store') ?: $driver;
-                Cache::store($store)->forget($sessionId);
-            } catch (\Throwable) {
-                // Driver or connection unavailable — silently skip
-            }
-        }
-
-        // File-based sessions cannot be invalidated remotely without filesystem
-        // access scoped to the session storage path. Customers using the file
-        // driver should implement a session denylist in their own middleware.
-    }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\SessionReference;
 use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Listeners\Concerns\EndsLogin;
 use Harryes\SentinelLog\Models\AuthenticationLog;
@@ -78,7 +79,7 @@ class LogSsoLogin
             abort(403, $e->getMessage());
         }
 
-        $sessionId = $session !== null ? $session->session_id : session()->getId();
+        $sessionId = $session !== null ? $session->session_id : SessionReference::trackingId(session()->getId());
 
         if (AuditLog::enabled('login')) {
             $this->record($user, $sessionId);

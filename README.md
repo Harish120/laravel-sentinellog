@@ -239,7 +239,7 @@ You can also point different users at different destinations by adding `routeNot
 >
 > **Webhook secrets stay out of logs.** A webhook URL is a credential (anyone with it can post to your channel), and the Telegram URL contains your bot token. Delivery errors are logged with the host only.
 
-> **Session IDs never leave the app.** A raw session ID plus your app key is enough to forge that user's session cookie. Alert payloads (custom webhooks and the `notifications` table) carry a `session_ref` instead: a stable, non-reversible reference. You can compute the same value for your own records with `Harryes\SentinelLog\Support\SessionReference::for($log->session_id)`. The package models (`AuthenticationLog`, `SentinelSession`, `LocationVerification`) also leave `session_id`, the device token and the trust/deny link token out of `toArray()` and `toJson()`, so a "recent logins" page cannot leak them to the browser. The attributes are still readable in PHP; call `makeVisible('session_id')` to serialize the ID on purpose.
+> **Session IDs are never stored.** A session ID is enough to take over that session while it is open. The package's tables and the session data only hold a keyed hash of it (an HMAC with your app key), so a leaked database or backup holds no session IDs. Alert payloads (custom webhooks and the `notifications` table) carry a `session_ref` instead: a stable, non-reversible reference. You can compute the same value for your own records with `Harryes\SentinelLog\Support\SessionReference::for($log->session_id)`. The package models (`AuthenticationLog`, `SentinelSession`, `LocationVerification`) also leave `session_id`, the device token and the trust/deny link token out of `toArray()` and `toJson()`, so a "recent logins" page cannot leak them to the browser. The attributes are still readable in PHP; call `makeVisible('session_id')` to serialize the ID on purpose.
 
 > **Alert content is sanitised.** Alerts quote data that attackers control. Anyone can trigger a failed-login email to any address, with any User-Agent they like. So every alert, on every channel:
 > - describes the device with a fixed label such as "Chrome on Windows", never the raw User-Agent (the full User-Agent stays in the audit log);
@@ -289,7 +289,7 @@ Want a channel that is not here yet? Open an issue or a PR, the channel classes 
 ```
 
 - Only sessions active within your `session.lifetime` count toward `max_active`. A browser that was closed without logging out stops holding a slot once its session expires.
-- Each login is tracked under the session ID it had at login time, and that ID is kept in the session data. Logout and revocation therefore still find the right record after your login controller calls `$request->session()->regenerate()`, as Breeze, Fortify and Jetstream all do.
+- Each login is tracked under a keyed hash of the session ID it had at login time, and that hash is kept in the session data. Logout and revocation therefore still find the right record after your login controller calls `$request->session()->regenerate()`, as Breeze, Fortify and Jetstream all do.
 - The `TrackSessionActivity` middleware refreshes `last_activity` and logs out sessions that have been revoked, for example through "deny this login". If you set `track_activity` to `false`, apply the `sentinel-log.sessions` middleware alias to your authenticated routes yourself, or revocation will not take effect.
 - **Hijacking is detected after login, not only at it.** Each session is bound to the long-lived, HttpOnly device cookie it logged in with. If the session cookie turns up in a browser without that device cookie, or with a different one, the request is logged as `hijacking_detected` and the user is alerted (once per session). With `binding_action` set to `logout`, the default, the session is also revoked everywhere, including the real user's copy, so they sign in again with a fresh session. A brand-new browser is not challenged before its device cookie has arrived. The device cookie follows your `session.domain`, `session.path` and `session.same_site` settings, so it is sent wherever the session cookie is.
 - **Several guards in one browser are tracked separately.** Logging out of one guard, or having its login revoked, leaves logins on other guards signed in and protected. A stolen session cookie exposes all of them, so hijacking detection ends them all and alerts each user.
@@ -422,7 +422,7 @@ Private-network and localhost IPs (`Local`) are blocked unless you add `Local` t
     'location_verification' => [
         'enabled' => true,
         'channels' => ['mail'],
-        'token_ttl' => 30, // Minutes until verify/deny links expire
+        'token_ttl' => 1440, // Minutes until verify/deny links expire (24 hours)
         'redirect_after_verify' => '/',
         'redirect_after_deny' => '/',
     ],
@@ -663,7 +663,7 @@ When a user logs in from a city/country they have never used before, SentinelLog
 
 Both confirmation pages are Blade templates you can customise — see the installation steps above.
 
-The links expire after `token_ttl` minutes (default 30). Only a SHA-256 hash of each link token is stored, so a leaked table or backup cannot be used to trust or deny anyone's login. No application code changes are required — the check runs inside the `LogSuccessfulLogin` listener on every login.
+The links expire after `token_ttl` minutes (default 1440, 24 hours), so a user who reads the email the next morning can still deny the login. Each link works once. Only a SHA-256 hash of each link token is stored, so a leaked table or backup cannot be used to trust or deny anyone's login. No application code changes are required — the check runs inside the `LogSuccessfulLogin` listener on every login.
 
 To disable the feature:
 ```env
@@ -746,6 +746,31 @@ Run `php artisan sentinel-log:prune --days=90` to use a different retention peri
 > **What is stored, and how much:** the device cookie value is stored only as a SHA-256 hash; rows written by earlier versions keep the raw value until they are pruned. User-Agent and other header values are capped at 512 characters. Once an account is throttled or an IP is blocked, further failed attempts are refused without writing a row, so a flood of requests cannot grow the table without bound.
 
 > **Note on IP blocks:** A blocked IP is considered inactive once its `expires_at` timestamp passes — no record deletion is needed for the block to stop working. `pruneExpired()` is purely a housekeeping concern.
+
+## Keeping the Log Trustworthy
+
+The authentication log lives in your app's database, so anyone who can write to that database can also change or delete log entries, including an attacker who got in and wants to hide it. For a log you can rely on during an incident:
+
+- **Send a copy somewhere the app can't change.** Forward each entry to a log channel that ships to an append-only store (a SIEM, CloudWatch, Papertrail, syslog on another host). Entries already written there can't be edited from the app:
+
+  ```php
+  use Harryes\SentinelLog\Models\AuthenticationLog;
+  use Illuminate\Support\Facades\Log;
+
+  // In a service provider's boot() method.
+  AuthenticationLog::created(function (AuthenticationLog $log) {
+      Log::channel('security')->info('auth.' . $log->event_name, $log->only([
+          'authenticatable_type', 'authenticatable_id', 'ip_address', 'is_successful', 'event_at',
+      ]));
+  });
+  ```
+
+  Security incidents are also [events](#events): listen for `SecurityEvent` to send them to the same place.
+- **Limit what the web app's database user can do.** The app only needs to insert and read log rows. Give it `INSERT` and `SELECT` on the log table, and run `sentinel-log:prune` with a separate user that may delete.
+- **Keep backups** of the log table outside the app's reach, for as long as your retention policy needs.
+- **Keep logging on.** With `enabled` or `events.*` off, nothing is written for those events (the protections keep working).
+
+The log holds personal data (IP addresses, locations, browsers), so keep only what you need; see `prune.days` above.
 
 ## Contributing
 Submit issues or pull requests on GitHub. Feedback is welcome!

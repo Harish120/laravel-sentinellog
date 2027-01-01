@@ -98,7 +98,7 @@ class SessionTrackingService
         }
 
         $session     = session();
-        $sessionId   = $session->getId();
+        $sessionId   = SessionReference::trackingId($session->getId());
         $guard       = $this->guardName($guard);
         $previousId  = $this->trackedLogins()[$guard] ?? null;
         $maxSessions = (int) config('sentinel-log.sessions.max_active', 5);
@@ -169,10 +169,26 @@ class SessionTrackingService
             return [];
         }
 
-        return array_filter(
+        $stored = array_filter(
             (array) session()->get(self::TRACKED_KEY, []),
             fn ($id) => is_string($id) && $id !== ''
         );
+
+        $tracked = array_map(fn (string $id) => SessionReference::trackingId($id), $stored);
+
+        // Logins tracked before 1.6.0 kept the raw session ID. Switch them to
+        // the hash, keeping a revocation that was made under the raw ID.
+        if ($tracked !== $stored) {
+            foreach ($stored as $guard => $id) {
+                if ($tracked[$guard] !== $id && Cache::has('sentinel_session_revoked_' . hash('sha256', $id))) {
+                    $this->flagRevoked($tracked[$guard]);
+                }
+            }
+
+            session()->put(self::TRACKED_KEY, $tracked);
+        }
+
+        return $tracked;
     }
 
     /**
@@ -187,7 +203,7 @@ class SessionTrackingService
             return null;
         }
 
-        return $this->trackedLogins()[$this->guardName($guard)] ?? session()->getId();
+        return $this->trackedLogins()[$this->guardName($guard)] ?? SessionReference::trackingId(session()->getId());
     }
 
     /**
@@ -208,7 +224,7 @@ class SessionTrackingService
         } elseif ($tracked === []) {
             // Logged in before tracking IDs were kept in the session. Not done
             // when other guards are tracked: the live ID could be one of theirs.
-            $this->terminate(session()->getId());
+            $this->terminate(SessionReference::trackingId(session()->getId()));
         }
 
         unset($tracked[$guard]);
@@ -318,7 +334,7 @@ class SessionTrackingService
             return;
         }
 
-        SentinelSession::where('session_id', $sessionId)->delete();
+        SentinelSession::whereIn('session_id', $this->storedIds($sessionId))->delete();
     }
 
     /**
@@ -337,18 +353,35 @@ class SessionTrackingService
             return;
         }
 
-        SentinelSession::where('session_id', $trackingId)->delete();
+        // A raw session ID still works here, for links sent before 1.6.0.
+        SentinelSession::whereIn('session_id', $this->storedIds($trackingId))->delete();
 
+        $this->flagRevoked(SessionReference::trackingId($trackingId));
+    }
+
+    /**
+     * The values a session may be stored under: its tracking ID, and the raw
+     * ID for rows from before 1.6.0 that the migration hasn't converted.
+     *
+     * @return list<string>
+     */
+    private function storedIds(string $id): array
+    {
+        return array_values(array_unique([$id, SessionReference::trackingId($id)]));
+    }
+
+    public function isRevoked(string $trackingId): bool
+    {
+        return Cache::has($this->revocationKey(SessionReference::trackingId($trackingId)));
+    }
+
+    private function flagRevoked(string $trackingId): void
+    {
         Cache::put(
             $this->revocationKey($trackingId),
             true,
             now()->addMinutes(max(1, (int) config('session.lifetime', 120)) + 1)
         );
-    }
-
-    public function isRevoked(string $trackingId): bool
-    {
-        return Cache::has($this->revocationKey($trackingId));
     }
 
     /**

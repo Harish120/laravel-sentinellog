@@ -157,7 +157,7 @@ return [
     'location_verification' => [
         'enabled' => env('SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED', true),
         'channels' => ['mail'],
-        'token_ttl' => 30, // Minutes until the verify/deny links expire
+        'token_ttl' => 1440, // Minutes until the verify/deny links expire (24 hours)
         'redirect_after_verify' => '/',
         'redirect_after_deny' => '/',
     ],

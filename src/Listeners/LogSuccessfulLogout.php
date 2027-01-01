@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Harryes\SentinelLog\Listeners;
 
+use Harryes\SentinelLog\Support\SessionReference;
 use Harryes\SentinelLog\Support\AuditLog;
 use Harryes\SentinelLog\Models\AuthenticationLog;
 use Harryes\SentinelLog\Services\GeolocationService;
@@ -33,7 +34,7 @@ class LogSuccessfulLogout
 
         // Use the ID this login was tracked under. The live session ID has usually
         // been regenerated since then and would not match the stored record.
-        $sessionId = $this->sessionService->currentTrackingId($event->guard) ?? session()->getId();
+        $sessionId = $this->sessionService->currentTrackingId($event->guard) ?? SessionReference::trackingId(session()->getId());
 
         // Done first, and even when logout logging is off: the login is over
         // whether or not it can be, or should be, written to the log.
